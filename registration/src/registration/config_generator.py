@@ -36,6 +36,7 @@ _ROLE_CONFIG_MAP = {
 }
 
 CONFIG_CACHE_DIR = os.environ.get("ITL_CONFIG_CACHE_DIR", "/var/lib/itl-reg/configs")
+INSTALLER_IMAGE  = os.environ.get("ITL_INSTALLER_IMAGE",  "ghcr.io/itlusions/itl-talos-installer:latest")
 
 
 def _load_base_config(role: str) -> dict:
@@ -81,6 +82,15 @@ def generate_machine_config(
     config = _load_base_config(role)
 
     machine = config.setdefault("machine", {})
+
+    # ── Installer image (bakes in all ITL custom extensions) ─────────────────
+    # The public factory.talos.dev only supports official siderolabs extensions.
+    # ITL custom extensions (itl-tpm-register, itl-branding, itl-security) are
+    # pre-merged into the installer image published by the HardenedOS CI.
+    # Talos picks this up at install time and the extensions are active from
+    # the first reboot after installation.
+    install = machine.setdefault("install", {})
+    install.setdefault("image", INSTALLER_IMAGE)
 
     # ── Hostname ──────────────────────────────────────────────────────────────
     if hostname:

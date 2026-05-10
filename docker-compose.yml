@@ -30,6 +30,7 @@ services:
       ITL_SERVICE_URL:      "${ITL_SERVICE_URL:-http://localhost:8080}"
       ITL_FACTORY_URL:      "${ITL_FACTORY_URL:-https://factory.talos.dev}"
       ITL_TALOS_VERSION:    "${ITL_TALOS_VERSION:-v1.9.5}"
+      ITL_INSTALLER_IMAGE:  "${ITL_INSTALLER_IMAGE:-ghcr.io/itlusions/itl-talos-installer:latest}"
       ITL_ADMIN_TOKEN:      "${ITL_ADMIN_TOKEN:?Set ITL_ADMIN_TOKEN in .env}"
 
     volumes:

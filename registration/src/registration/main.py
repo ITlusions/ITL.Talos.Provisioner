@@ -104,11 +104,12 @@ from .tpm_verifier import compute_ek_fingerprint, fingerprints_match, verify_ek_
 # Config from environment
 # ─────────────────────────────────────────────────────────────────────────────
 
-DB_URL           = os.environ.get("ITL_DB_URL",        "sqlite:////var/lib/itl-reg/machines.db")
-SERVICE_BASE_URL = os.environ.get("ITL_SERVICE_URL",   "https://reg.itlusions.com")
-ADMIN_TOKEN      = os.environ.get("ITL_ADMIN_TOKEN",   "")  # Required in production
-FACTORY_URL      = os.environ.get("ITL_FACTORY_URL",  "https://factory.talos.dev")
-TALOS_VERSION    = os.environ.get("ITL_TALOS_VERSION", "v1.9.5")
+DB_URL           = os.environ.get("ITL_DB_URL",          "sqlite:////var/lib/itl-reg/machines.db")
+SERVICE_BASE_URL = os.environ.get("ITL_SERVICE_URL",     "https://reg.itlusions.com")
+ADMIN_TOKEN      = os.environ.get("ITL_ADMIN_TOKEN",     "")  # Required in production
+FACTORY_URL      = os.environ.get("ITL_FACTORY_URL",     "https://factory.talos.dev")
+TALOS_VERSION    = os.environ.get("ITL_TALOS_VERSION",   "v1.9.5")
+INSTALLER_IMAGE  = os.environ.get("ITL_INSTALLER_IMAGE", "ghcr.io/itlusions/itl-talos-installer:latest")
 
 logging.basicConfig(
     level=logging.INFO,
@@ -129,13 +130,25 @@ def _build_factory_iso_url(config_url: str) -> str:
     command line so the node fetches its own MachineConfig on first boot
     without any external push step.
 
+    Official siderolabs extensions (gvisor, intel-ucode) are included so the
+    live environment has them available.  ITL custom extensions (itl-tpm-register,
+    itl-branding, itl-security) cannot be referenced by the public factory and
+    are instead baked into the installer image (ITL_INSTALLER_IMAGE) which Talos
+    uses at install time via machine.install.image in the machineconfig.
+
     Raises HTTPException(503) when the factory is unreachable.
     """
     schematic = {
         "customization": {
             "extraKernelArgs": [
                 f"talos.config={config_url}",
-            ]
+            ],
+            "systemExtensions": {
+                "officialExtensions": [
+                    "siderolabs/gvisor",
+                    "siderolabs/intel-ucode",
+                ],
+            },
         }
     }
     try:
@@ -179,6 +192,7 @@ async def lifespan(app: FastAPI):
     SQLModel.metadata.create_all(engine)
     logger.info("Database initialised at %s", DB_URL)
     logger.info("Talos Image Factory: %s (version %s)", FACTORY_URL, TALOS_VERSION)
+    logger.info("Installer image: %s", INSTALLER_IMAGE)
     logger.info("Service base URL: %s", SERVICE_BASE_URL)
     init_enrollment_ca()
     yield

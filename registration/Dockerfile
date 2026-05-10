@@ -27,7 +27,8 @@ ENV ITL_DB_URL="sqlite:////var/lib/itl-reg/db/machines.db" \
     ITL_CONFIG_CACHE_DIR="/var/lib/itl-reg/configs" \
     ITL_SERVICE_URL="https://reg.itlusions.com" \
     ITL_FACTORY_URL="https://factory.talos.dev" \
-    ITL_TALOS_VERSION="v1.9.5"
+    ITL_TALOS_VERSION="v1.9.5" \
+    ITL_INSTALLER_IMAGE="ghcr.io/itlusions/itl-talos-installer:latest"
 
 VOLUME ["/var/lib/itl-reg"]
 EXPOSE 8080
