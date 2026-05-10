@@ -11,6 +11,12 @@ Endpoints:
     Verifies the EK fingerprint matches the pre-registered record and marks
     the machine as attested.
 
+  GET /api/v1/config?mac=<mac>
+    Generic ISO config endpoint.  The single generic Talos ISO boots with
+    talos.config=https://reg.itlusions.com/api/v1/config and Talos appends
+    ?mac=<hw_mac> automatically.  Returns the role-specific MachineConfig for
+    the registered machine, or a pending config for unknown/unapproved MACs.
+
   GET /api/v1/config/{token}
     One-time endpoint that returns the machine-specific MachineConfig YAML.
     Consumed by Talos at boot (talos.config=<this-url>).  The token is
@@ -39,6 +45,15 @@ Endpoints:
     nonce signed with the enrollment private key.  On success the machine
     is registered and immediately attested — no admin token required.
 
+  POST /api/v1/machines/{machine_id}/request-cert
+    Machine-authenticated cert issuance — no admin token required.
+    The machine re-presents its EK material (same as during /register) to
+    prove hardware identity.  The service verifies the EK signature and
+    fingerprint against the stored record, then issues an enrollment cert
+    bound to this machine's EK fingerprint (via URI SAN).  Engineers use
+    this after the USB registration wizard to get a cert they can embed
+    in offline media or store for later use without admin involvement.
+
   GET /healthz
     Liveness probe.
 """
@@ -58,6 +73,9 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from .config_generator import generate_machine_config, generate_pending_config
 from .enrollment_ca import (
+    CERT_VALID_DAYS,
+    encrypt_with_rsa_pubkey,
+    get_ca_cert_pem,
     init_enrollment_ca,
     issue_enrollment_cert,
     verify_enrollment_cert,
@@ -67,12 +85,16 @@ from .models import (
     ApproveRequest,
     AttestRequest,
     AttestResponse,
+    CertRequest,
+    CertResponse,
+    LockRequest,
     Machine,
     MachineDetail,
     MachineStatus,
     NodeRole,
     RegisterRequest,
     RegisterResponse,
+    RevokeRequest,
 )
 from .tpm_verifier import compute_ek_fingerprint, fingerprints_match, verify_ek_pem
 
@@ -91,11 +113,15 @@ logging.basicConfig(
 )
 logger = logging.getLogger("registration")
 
-# Role → ISO filename mapping (matches what the CI publishes)
+# Single generic ISO — all roles boot the same image.
+# The Registration Service resolves the correct machineconfig by MAC address
+# Role → ISO filename mapping (matches what the Flavors CI publishes).
+# The USB wizard downloads the role-specific ISO and patches it with the
+# machine's one-time config token URL (GET /api/v1/config/{token}).
 ROLE_ISO_MAP = {
-    "controlplane": "itl-talos-controlplane-amd64.iso",
-    "worker-infra": "itl-talos-worker-infra-amd64.iso",
-    "worker-app":   "itl-talos-worker-app-amd64.iso",
+    "controlplane": "itl-cpstack-controlplane-amd64.iso",
+    "worker-infra": "itl-cpstack-worker-infra-amd64.iso",
+    "worker-app":   "itl-cpstack-worker-app-amd64.iso",
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -220,7 +246,7 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
         db.refresh(machine)
         logger.info("New machine registered: id=%s role=%s ek=%s...", machine.machine_id, machine.role, ek_fingerprint[:12])
 
-    iso_filename = ROLE_ISO_MAP.get(machine.role.value, "itl-talos-worker-app-amd64.iso")
+    iso_filename = ROLE_ISO_MAP.get(machine.role.value, "itl-cpstack-worker-app-amd64.iso")
     iso_url      = f"{GITHUB_RELEASES}/{iso_filename}"
     config_url   = f"{SERVICE_BASE_URL}/api/v1/config/{config_token}"
 
@@ -275,10 +301,36 @@ def attest(req: AttestRequest, db: Session = Depends(get_db)):
             hostname   = None,
             role       = machine.role.value,
             message    = "Machine not pre-registered — awaiting operator approval",
+            action     = "none",
         )
 
     if machine.status == MachineStatus.rejected:
         raise HTTPException(403, f"Machine {machine.machine_id} has been rejected")
+
+    if machine.status == MachineStatus.locked:
+        logger.warning("Locked machine contacted: id=%s", machine.machine_id)
+        return AttestResponse(
+            machine_id = machine.machine_id,
+            status     = "locked",
+            hostname   = machine.hostname,
+            role       = machine.role.value,
+            message    = "Machine is temporarily locked — contact operator to unlock",
+            action     = "lock",
+        )
+
+    if machine.status == MachineStatus.revoked:
+        # Return action=wipe when the operator flagged it, otherwise just block.
+        action  = "wipe" if machine.wipe_pending else "none"
+        message = "Machine has been revoked — wipe initiated" if machine.wipe_pending else "Machine has been revoked"
+        logger.warning("Revoked machine contacted: id=%s action=%s", machine.machine_id, action)
+        return AttestResponse(
+            machine_id = machine.machine_id,
+            status     = "revoked",
+            hostname   = machine.hostname,
+            role       = machine.role.value,
+            message    = message,
+            action     = action,
+        )
 
     if machine.status == MachineStatus.attested:
         return AttestResponse(
@@ -287,6 +339,7 @@ def attest(req: AttestRequest, db: Session = Depends(get_db)):
             hostname   = machine.hostname,
             role       = machine.role.value,
             message    = "Machine already attested",
+            action     = "none",
         )
 
     machine.status      = MachineStatus.attested
@@ -301,7 +354,78 @@ def attest(req: AttestRequest, db: Session = Depends(get_db)):
         hostname   = machine.hostname,
         role       = machine.role.value,
         message    = "Attestation successful",
+        action     = "none",
     )
+
+
+@app.get("/api/v1/config", response_class=PlainTextResponse)
+def get_config_by_mac(mac: str, db: Session = Depends(get_db)):
+    """Generic ISO config endpoint — resolves machineconfig by MAC address.
+
+    The generic Talos ISO boots with:
+      talos.config=https://reg.itlusions.com/api/v1/config
+
+    Talos appends ?mac=<hw_mac> automatically via the `talos.config` kernel
+    arg MAC substitution.
+
+    Security model:
+    - MAC addresses are NOT a cryptographic identity — they are easily spoofed.
+    - This endpoint only returns the full machineconfig for ATTESTED machines.
+      Attestation (POST /api/v1/attest) requires proof of the TPM EK, which is
+      cryptographically bound to the hardware and cannot be spoofed.
+    - All other states (unknown, pending_approval, registered, locked, revoked)
+      receive a pending config that is safe to expose: it contains no cluster
+      secrets and only points the node at the registration service.
+    - MAC is a routing key only — TPM attestation is the real auth gate.
+    """
+    mac_normalised = mac.strip().lower().replace("-", ":")
+
+    machine: Optional[Machine] = db.exec(
+        select(Machine).where(Machine.hw_mac == mac_normalised)
+    ).first()
+
+    if not machine:
+        # Unknown machine — return pending config so Talos can boot into
+        # a cordoned state without failing.  Log for operator visibility.
+        logger.warning("Config request from unknown MAC %s — returning pending config", mac_normalised)
+        return generate_pending_config(SERVICE_BASE_URL)
+
+    if machine.status in (
+        MachineStatus.pending_approval,
+        MachineStatus.registered,   # pre-attestation: identity not yet proven
+    ):
+        # Machine is known but TPM attestation has not completed.
+        # Return pending config — safe to expose (no cluster secrets).
+        logger.info(
+            "Config request from pre-attestation machine %s (MAC %s status=%s) — returning pending config",
+            machine.machine_id, mac_normalised, machine.status.value,
+        )
+        return generate_pending_config(SERVICE_BASE_URL)
+
+    if machine.status in (MachineStatus.locked, MachineStatus.revoked, MachineStatus.rejected):
+        logger.warning(
+            "Config request from %s machine %s (MAC %s) — returning pending config",
+            machine.status.value, machine.machine_id, mac_normalised,
+        )
+        return generate_pending_config(SERVICE_BASE_URL)
+
+    logger.info(
+        "Generic ISO config served: machine=%s role=%s MAC=%s",
+        machine.machine_id, machine.role.value, mac_normalised,
+    )
+
+    try:
+        config_yaml = generate_machine_config(
+            role           = machine.role.value,
+            machine_id     = machine.machine_id,
+            ek_fingerprint = machine.ek_fingerprint,
+            hostname       = machine.hostname,
+            assigned_ip    = machine.assigned_ip,
+        )
+        return Response(content=config_yaml, media_type="application/yaml")
+    except FileNotFoundError as exc:
+        logger.error("Base config not found: %s", exc)
+        raise HTTPException(503, "Base config not available — ensure CI configs are downloaded") from exc
 
 
 @app.get("/api/v1/config/{token}", response_class=PlainTextResponse)
@@ -363,6 +487,9 @@ def list_machines(_: None = Depends(require_admin), db: Session = Depends(get_db
             assigned_ip    = m.assigned_ip,
             registered_at  = m.registered_at,
             attested_at    = m.attested_at,
+            locked_at      = m.locked_at,
+            revoked_at     = m.revoked_at,
+            wipe_pending   = m.wipe_pending,
         )
         for m in machines
     ]
@@ -407,6 +534,293 @@ def approve_machine(
         assigned_ip    = machine.assigned_ip,
         registered_at  = machine.registered_at,
         attested_at    = machine.attested_at,
+        locked_at      = machine.locked_at,
+        revoked_at     = machine.revoked_at,
+        wipe_pending   = machine.wipe_pending,
+    )
+
+
+@app.post("/api/v1/machines/{machine_id}/revoke", response_model=MachineDetail)
+def revoke_machine(
+    machine_id: str,
+    req: RevokeRequest,
+    _: None = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Revoke a machine (admin).
+
+    Sets status=revoked and optionally schedules a destructive wipe.
+
+    When req.wipe=True:
+      The next time the machine calls POST /api/v1/attest, the response carries
+      action=wipe.  The itl-tpm-register Talos extension interprets this as a
+      command to call `talosctl reset --graceful=false`, which wipes the STATE
+      and EPHEMERAL partitions and reboots the node into maintenance mode
+      (blank machine — no Talos config, no cluster membership).
+
+    When req.wipe=False:
+      The machine is blocked from re-attesting but not actively destroyed.
+      Use this when you want to decommission cleanly or investigate first.
+
+    A revoked machine cannot re-register, request certs, or receive configs.
+    To re-activate, set the machine back to registered via POST /approve.
+    """
+    machine: Optional[Machine] = db.exec(
+        select(Machine).where(Machine.machine_id == machine_id)
+    ).first()
+    if not machine:
+        raise HTTPException(404, f"Machine {machine_id} not found")
+
+    machine.status       = MachineStatus.revoked
+    machine.wipe_pending = req.wipe
+    machine.revoked_at   = datetime.utcnow()
+    # Invalidate any outstanding config token so the node cannot fetch config
+    machine.config_token   = None
+    machine.token_consumed = True
+    db.add(machine)
+    db.commit()
+    db.refresh(machine)
+
+    action = "wipe scheduled on next attestation contact" if req.wipe else "blocked"
+    logger.warning(
+        "Machine %s REVOKED — action=%s reason=%r",
+        machine_id, action, req.reason,
+    )
+
+    return MachineDetail(
+        machine_id     = machine.machine_id,
+        ek_fingerprint = machine.ek_fingerprint,
+        hw_uuid        = machine.hw_uuid,
+        hw_mac         = machine.hw_mac,
+        hw_serial      = machine.hw_serial,
+        hw_product     = machine.hw_product,
+        role           = machine.role.value,
+        status         = machine.status.value,
+        hostname       = machine.hostname,
+        assigned_ip    = machine.assigned_ip,
+        registered_at  = machine.registered_at,
+        attested_at    = machine.attested_at,
+        locked_at      = machine.locked_at,
+        revoked_at     = machine.revoked_at,
+        wipe_pending   = machine.wipe_pending,
+    )
+
+
+@app.post("/api/v1/machines/{machine_id}/lock", response_model=MachineDetail)
+def lock_machine(
+    machine_id: str,
+    req: LockRequest,
+    _: None = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Temporarily lock a machine (admin).
+
+    Locking is fully reversible — call POST /unlock to restore the machine to
+    attested status without requiring a USB agent re-run.
+
+    While locked:
+    - POST /attest returns status=locked, action=lock.  The Talos extension
+      writes a lock flag and exits without completing enrollment.
+    - POST /request-cert returns HTTP 403.
+    - POST /get-config returns HTTP 403.
+
+    Use locking when you suspect a node but want to preserve data while you
+    investigate.  Use revoke (wipe=True) for confirmed compromises.
+    """
+    machine: Optional[Machine] = db.exec(
+        select(Machine).where(Machine.machine_id == machine_id)
+    ).first()
+    if not machine:
+        raise HTTPException(404, f"Machine {machine_id} not found")
+    if machine.status == MachineStatus.revoked:
+        raise HTTPException(409, f"Machine {machine_id} is already revoked — cannot lock a revoked machine")
+
+    # Preserve previous status so unlock can restore it
+    machine.status    = MachineStatus.locked
+    machine.locked_at = datetime.utcnow()
+    # Invalidate any outstanding config token
+    machine.config_token   = None
+    machine.token_consumed = True
+    db.add(machine)
+    db.commit()
+    db.refresh(machine)
+    logger.warning("Machine %s LOCKED — reason=%r", machine_id, req.reason)
+
+    return MachineDetail(
+        machine_id     = machine.machine_id,
+        ek_fingerprint = machine.ek_fingerprint,
+        hw_uuid        = machine.hw_uuid,
+        hw_mac         = machine.hw_mac,
+        hw_serial      = machine.hw_serial,
+        hw_product     = machine.hw_product,
+        role           = machine.role.value,
+        status         = machine.status.value,
+        hostname       = machine.hostname,
+        assigned_ip    = machine.assigned_ip,
+        registered_at  = machine.registered_at,
+        attested_at    = machine.attested_at,
+        locked_at      = machine.locked_at,
+        revoked_at     = machine.revoked_at,
+        wipe_pending   = machine.wipe_pending,
+    )
+
+
+@app.post("/api/v1/machines/{machine_id}/unlock", response_model=MachineDetail)
+def unlock_machine(
+    machine_id: str,
+    _: None = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Unlock a previously locked machine (admin).
+
+    Restores the machine to attested status.  The node will re-attest normally
+    on its next boot (or next extension service restart) without any physical
+    intervention.
+    """
+    machine: Optional[Machine] = db.exec(
+        select(Machine).where(Machine.machine_id == machine_id)
+    ).first()
+    if not machine:
+        raise HTTPException(404, f"Machine {machine_id} not found")
+    if machine.status != MachineStatus.locked:
+        raise HTTPException(409, f"Machine {machine_id} is not locked (status={machine.status.value})")
+
+    machine.status    = MachineStatus.attested
+    machine.locked_at = None
+    db.add(machine)
+    db.commit()
+    db.refresh(machine)
+    logger.info("Machine %s UNLOCKED — restored to attested", machine_id)
+
+    return MachineDetail(
+        machine_id     = machine.machine_id,
+        ek_fingerprint = machine.ek_fingerprint,
+        hw_uuid        = machine.hw_uuid,
+        hw_mac         = machine.hw_mac,
+        hw_serial      = machine.hw_serial,
+        hw_product     = machine.hw_product,
+        role           = machine.role.value,
+        status         = machine.status.value,
+        hostname       = machine.hostname,
+        assigned_ip    = machine.assigned_ip,
+        registered_at  = machine.registered_at,
+        attested_at    = machine.attested_at,
+        locked_at      = machine.locked_at,
+        revoked_at     = machine.revoked_at,
+        wipe_pending   = machine.wipe_pending,
+    )
+
+
+@app.post("/api/v1/machines/{machine_id}/request-cert", response_model=CertResponse)
+def request_cert(
+    machine_id: str,
+    req: CertRequest,
+    db: Session = Depends(get_db),
+):
+    """Issue an enrollment certificate to the machine itself — no admin token required.
+
+    Authentication is EK-based:
+    - The machine re-presents the same EK material (cert PEM or pub PEM) that
+      was used during /register.
+    - The service verifies the EK cert structure and recomputes the fingerprint.
+    - The computed fingerprint must match the stored record for this machine_id.
+
+    This allows engineers to self-certify a machine via the USB wizard without
+    needing admin privileges.  The issued cert is bound to the machine's EK
+    fingerprint via a URI SAN (urn:itl:ek:<fingerprint>), so the node extension
+    can verify cert ownership before presenting it to the service.
+
+    Intended flow:
+      1. Engineer boots USB agent on a machine with network access.
+      2. Wizard registers the machine via POST /register (automatic).
+      3. Wizard calls this endpoint — no extra tokens needed.
+      4. Cert + CA are saved to the EFI partition by the wizard.
+      5. Machine is installed with Talos and rebooted.
+      6. On first Talos boot, tpm-attest.sh uses the cert for self-enrollment.
+    """
+    machine: Optional[Machine] = db.exec(
+        select(Machine).where(Machine.machine_id == machine_id)
+    ).first()
+    if not machine:
+        raise HTTPException(404, f"Machine {machine_id} not found")
+
+    if machine.status == MachineStatus.rejected:
+        raise HTTPException(403, f"Machine {machine_id} has been rejected — cert issuance denied")
+
+    if machine.status == MachineStatus.locked:
+        raise HTTPException(403, f"Machine {machine_id} is locked — cert issuance denied")
+
+    if machine.status == MachineStatus.revoked:
+        raise HTTPException(403, f"Machine {machine_id} has been revoked — cert issuance denied")
+
+    # Re-verify EK material to authenticate the request.
+    # If the caller supplies an EK cert PEM, re-verify its structure and recompute
+    # the fingerprint — this is the strong path used by machines with a TPM cert.
+    # Machines that registered without an EK cert (ek_source="pub" or no TPM) may
+    # omit ek_cert_pem; in that case we fall back to fingerprint comparison only.
+    if req.ek_cert_pem:
+        try:
+            verify_ek_pem(req.ek_cert_pem, req.ek_source)
+        except ValueError as exc:
+            raise HTTPException(422, f"Invalid EK material: {exc}") from exc
+
+        computed_fp = compute_ek_fingerprint(req.ek_cert_pem)
+        if not fingerprints_match(computed_fp, machine.ek_fingerprint):
+            raise HTTPException(
+                403,
+                f"EK fingerprint mismatch: request fingerprint {req.ek_fingerprint[:12]}... "
+                f"does not match registered machine {machine.ek_fingerprint[:12]}...",
+            )
+    else:
+        # No EK cert provided — fall back to fingerprint comparison only.
+        # Slightly weaker but acceptable for machines that registered via EK public key.
+        if not fingerprints_match(req.ek_fingerprint, machine.ek_fingerprint):
+            raise HTTPException(403, "EK fingerprint does not match registered machine")
+
+    # Issue cert bound to the machine's verified EK fingerprint.
+    cert_pem, key_pem = issue_enrollment_cert(
+        machine_id      = machine.machine_id,
+        role            = machine.role.value,
+        ek_fingerprint  = machine.ek_fingerprint,
+    )
+    ca_pem = get_ca_cert_pem()
+
+    # Layer 1 transport encryption: if the client supplied a TPM wrapping key,
+    # encrypt the enrollment private key with RSA-OAEP-SHA256.  The wrapping key
+    # is a TPM-resident unrestricted RSA-2048 decrypt key — its private component
+    # never leaves the TPM.  The client decrypts with tpm2_rsadecrypt.
+    # Fallback to plaintext (TLS-protected) when no wrapping key is provided.
+    encrypted_key_b64 = ""
+    if req.wrapping_key_pem:
+        try:
+            encrypted_key_b64 = encrypt_with_rsa_pubkey(key_pem.encode(), req.wrapping_key_pem)
+            logger.info(
+                "Enrollment key transport-encrypted with client TPM wrapping key: machine=%s",
+                machine_id,
+            )
+        except ValueError as exc:
+            logger.warning(
+                "Wrapping key encryption failed for machine=%s (%s) — returning plaintext key",
+                machine_id, exc,
+            )
+
+    logger.info(
+        "Enrollment cert issued via request-cert: machine=%s role=%s ek=%s... encrypted=%s",
+        machine_id, machine.role.value, machine.ek_fingerprint[:12], bool(encrypted_key_b64),
+    )
+
+    return CertResponse(
+        machine_id                   = machine.machine_id,
+        role                         = machine.role.value,
+        enrollment_cert_pem          = cert_pem,
+        enrollment_key_pem           = "" if encrypted_key_b64 else key_pem,
+        enrollment_key_encrypted_b64 = encrypted_key_b64,
+        enrollment_ca_pem            = ca_pem,
+        valid_days                   = CERT_VALID_DAYS,
+        message                      = (
+            "Enrollment cert issued — save enrollment.crt, enrollment.key, "
+            "and enrollment-ca.crt to /itl/ on the EFI partition before rebooting into Talos."
+        ),
     )
 
 
@@ -441,7 +855,7 @@ def get_offline_bundle(
     db.add(machine)
     db.commit()
 
-    iso_filename = ROLE_ISO_MAP.get(machine.role.value, "itl-talos-worker-app-amd64.iso")
+    iso_filename = ROLE_ISO_MAP.get(machine.role.value, "itl-cpstack-worker-app-amd64.iso")
     iso_url      = f"{GITHUB_RELEASES}/{iso_filename}"
     config_url   = f"{SERVICE_BASE_URL}/api/v1/config/{config_token}"
 

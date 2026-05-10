@@ -8,13 +8,29 @@ Airgapped (offline) provisioning is fully supported — no network required afte
 
 ---
 
+## Documentation
+
+| Doc | Description |
+|-----|-------------|
+| [docs/architecture.md](docs/architecture.md) | Component overview, state machines, security model |
+| [docs/usb-agent.md](docs/usb-agent.md) | Build, write, and test the USB boot ISO |
+| [docs/registration-service.md](docs/registration-service.md) | Full API reference and configuration |
+| [docs/kubernetes.md](docs/kubernetes.md) | Production deployment with Traefik ingress + TLS |
+
+---
+
 ## Repository layout
 
 ```
 ITL.Talos.Onboarder/
-├── docker-compose.yml          # Production stack (registration + Caddy TLS proxy)
-├── Caddyfile                   # Caddy reverse proxy config (auto TLS via Let's Encrypt)
+├── docker-compose.yml          # Local development stack (HTTP, no TLS)
+├── Caddyfile                   # Reference config for standalone TLS proxy
 ├── .env.example                # Required environment variables
+├── docs/                       # Documentation
+│   ├── architecture.md
+│   ├── usb-agent.md
+│   ├── registration-service.md
+│   └── kubernetes.md
 │
 ├── usb-agent/                  # Alpine Linux USB boot image
 │   ├── Dockerfile.usb-builder  # Docker build → bootable ISO output
@@ -43,82 +59,126 @@ ITL.Talos.Onboarder/
 
 ### Online / ZTP flow
 
-```
-bare-metal machine
-      │
-      ▼
-  Boot USB ISO
-      │  Alpine Linux, wizard.py auto-starts
-      ▼
-  Read TPM EK cert + SMBIOS identity
-      │
-      ▼
-  POST /api/v1/register  ──►  Registration Service
-      │                            │
-      │                       creates Machine record
-      │                       issues one-time config token
-      │                       returns: role ISO URL + config URL
-      ▼
-  Download Talos ISO  (role: controlplane / worker-infra / worker-app)
-      │
-      ▼
-  dd ISO → target disk
-      │
-      ▼
-  Reboot into Talos
-      │  kernel arg: talos.config=https://reg.itlusions.com/api/v1/config/<token>
-      ▼
-  GET /api/v1/config/<token>  ──►  Registration Service
-      │                            │
-      │                       returns machine-specific MachineConfig YAML
-      │                       token is consumed (single-use)
-      ▼
-  Talos applies config, joins cluster
-      │
-      ▼
-  POST /api/v1/attest  ──►  Registration Service
-      │                            marks machine as attested
-      ▼
-  Node online
+```mermaid
+sequenceDiagram
+    participant HW as Bare-metal machine
+    participant USB as USB Agent (Alpine ISO)
+    participant REG as Registration Service
+    participant TALOS as Talos node
+
+    HW->>USB: boot
+    USB->>USB: read TPM EK cert + SMBIOS identity
+    USB->>REG: POST /api/v1/register
+    REG-->>USB: machine_id, iso_url, config_url (one-time token)
+    USB->>USB: download Talos role ISO
+    USB->>HW: dd ISO → disk
+    USB->>HW: reboot (talos.config=TOKEN)
+    TALOS->>REG: GET /api/v1/config/TOKEN
+    REG-->>TALOS: MachineConfig YAML (token consumed)
+    TALOS->>TALOS: apply config, join cluster
+    TALOS->>REG: POST /api/v1/attest
+    REG-->>TALOS: 200 OK → node attested
 ```
 
 ### Offline / airgapped flow
 
 An admin pre-generates an **offline bundle** for a specific machine:
 
-```
-Admin: GET /api/v1/machines/{id}/offline-bundle
-            → returns: ISO URL, one-time config token, enrollment cert + key
-            → build-usb-offline.sh embeds these into a USB image
+```mermaid
+sequenceDiagram
+    participant ADM as Admin
+    participant REG as Registration Service
+    participant USB as Offline USB ISO
+    participant TALOS as Talos node
 
-Target machine boots offline USB
-            → reads TPM receipt (written to EFI partition)
-            → writes machineconfig.yaml to EFI partition
-            → reboots into Talos (no network registration required)
-
-On first Talos boot:
-  POST /api/v1/machines/enroll  (cert-based, no admin token)
-            → Enrollment CA verifies cert chain + nonce signature
-            → machine is registered and attested in one step
+    ADM->>REG: GET /api/v1/machines/{id}/offline-bundle
+    REG-->>ADM: iso_url, config token, enrollment cert + key
+    ADM->>USB: build-usb-offline.sh (embeds bundle)
+    USB->>TALOS: boot (no network required)
+    TALOS->>TALOS: reads TPM receipt from EFI partition
+    TALOS->>TALOS: writes machineconfig.yaml to EFI partition
+    TALOS->>TALOS: reboot into Talos
+    TALOS->>REG: POST /api/v1/machines/enroll (cert + nonce sig)
+    REG-->>TALOS: 200 OK → registered + attested
 ```
 
 ---
 
-## Registration Service API
+## Quick start
 
-| Method | Path | Auth | Description |
-|--------|------|------|-------------|
-| `POST` | `/api/v1/register` | none | USB agent registers a new machine |
-| `POST` | `/api/v1/attest` | none | Talos extension attests on first boot |
-| `GET` | `/api/v1/config/{token}` | none | One-time MachineConfig delivery |
-| `POST` | `/api/v1/machines/enroll` | cert | Offline cert-based self-enrollment |
-| `GET` | `/api/v1/machines` | admin | List all machines |
-| `POST` | `/api/v1/machines/{id}/approve` | admin | Approve pending machine, assign role + hostname |
-| `GET` | `/api/v1/machines/{id}/offline-bundle` | admin | Generate offline USB bundle payload |
-| `POST` | `/api/v1/machines/import` | admin | Import machine from offline TPM receipt |
-| `GET` | `/healthz` | none | Liveness probe |
+### 1. Start the Registration Service (local)
 
-Admin endpoints require `Authorization: Bearer <ITL_ADMIN_TOKEN>`.
+```bash
+cp .env.example .env
+# Set ITL_ADMIN_TOKEN:  openssl rand -hex 32
+
+docker compose up -d
+
+# Swagger UI
+open http://localhost:8080/docs
+```
+
+### 2. Build the USB agent ISO
+
+```powershell
+# Windows (PowerShell)
+$date    = Get-Date -Format "yyyyMMdd"
+$distDir = "dist"
+New-Item -ItemType Directory -Force $distDir | Out-Null
+
+docker build `
+  --build-arg ALPINE_RELEASE=3.21.3 `
+  --build-arg ITL_REG_URL=http://<your-host-ip>:8080 `
+  --build-arg ITL_ROLE=worker-app `
+  --output "type=local,dest=$distDir" `
+  -f usb-agent/Dockerfile.usb-builder `
+  usb-agent
+
+Rename-Item "$distDir\usb-agent.iso" "itl-talos-onboarder-$date.iso"
+```
+
+```bash
+# Linux / macOS
+cd usb-agent && ./build-usb.sh
+```
+
+### 3. Write ISO to USB
+
+```bash
+dd if=dist/itl-talos-onboarder-$(date +%Y%m%d).iso of=/dev/sdX bs=4M status=progress
+```
+
+### 4. Boot and provision
+
+Insert the USB in the target machine and boot from it. The wizard auto-starts and handles the full ZTP flow.
+
+### 5. Approve the machine
+
+```bash
+# List pending machines
+curl -H "Authorization: Bearer $ITL_ADMIN_TOKEN" http://localhost:8080/api/v1/machines
+
+# Approve
+curl -X POST \
+  -H "Authorization: Bearer $ITL_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"role":"worker-app","hostname":"itl-worker-01"}' \
+  http://localhost:8080/api/v1/machines/<machine_id>/approve
+```
+
+---
+
+## Environment variables
+
+| Variable | Default (local) | Description |
+|----------|-----------------|-------------|
+| `ITL_SERVICE_URL` | `http://localhost:8080` | Public URL of the Registration Service |
+| `ITL_ISO_BASE_URL` | GitHub Releases | Base URL for Talos role ISOs |
+| `ITL_ADMIN_TOKEN` | *required* | Bearer token for admin endpoints |
+| `ITL_DB_URL` | SQLite | SQLAlchemy database URL |
+| `ITL_CONFIG_CACHE_DIR` | `/var/lib/itl-reg/configs` | Path to cached Talos base configs |
+| `ITL_ENROLLMENT_CA_DIR` | `/var/lib/itl-reg/ca` | Enrollment CA key material |
+| `ITL_ENROLLMENT_CERT_DAYS` | `30` | Validity period for offline enrollment certs |
 
 ---
 
@@ -132,92 +192,18 @@ Admin endpoints require `Authorization: Bearer <ITL_ADMIN_TOKEN>`.
 
 ---
 
-## Quick start
-
-### 1. Configure
-
-```bash
-cp .env.example .env
-# Set ITL_ADMIN_TOKEN (openssl rand -hex 32)
-# Set ITL_SERVICE_URL to your public hostname
-```
-
-### 2. Start the stack
-
-```bash
-docker compose up -d
-```
-
-Caddy auto-provisions a Let's Encrypt TLS certificate for the domain in `Caddyfile`.
-
-### 3. Build the USB agent ISO
-
-```powershell
-# Windows (PowerShell)
-$date = Get-Date -Format "yyyyMMdd"
-$distDir = "dist"
-New-Item -ItemType Directory -Force $distDir | Out-Null
-docker build `
-  --build-arg ALPINE_RELEASE=3.21.3 `
-  --build-arg ITL_REG_URL=https://reg.itlusions.com `
-  --build-arg ITL_ROLE=worker-app `
-  --output "type=local,dest=$distDir" `
-  -f usb-agent/Dockerfile.usb-builder `
-  usb-agent
-Rename-Item "$distDir\usb-agent.iso" "itl-talos-onboarder-$date.iso"
-```
-
-```bash
-# Linux / macOS
-cd usb-agent
-./build-usb.sh
-```
-
-### 4. Write ISO to USB
-
-```bash
-dd if=dist/itl-talos-onboarder-$(date +%Y%m%d).iso of=/dev/sdX bs=4M status=progress
-```
-
-### 5. Boot and provision
-
-Insert the USB drive in the target machine and boot from it. The wizard starts automatically and handles the full ZTP flow.
-
----
-
-## Environment variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `ITL_SERVICE_URL` | `https://reg.itlusions.com` | Public URL of the Registration Service |
-| `ITL_ISO_BASE_URL` | GitHub Releases | Base URL for Talos role ISOs |
-| `ITL_ADMIN_TOKEN` | *required* | Bearer token for admin endpoints |
-| `ITL_DB_URL` | SQLite | SQLAlchemy database URL |
-| `ITL_CONFIG_CACHE_DIR` | `/var/lib/itl-reg/configs` | Path to cached Talos base configs |
-| `ITL_ENROLLMENT_CA_DIR` | `/var/lib/itl-reg/ca` | Enrollment CA key material |
-| `ITL_ENROLLMENT_CERT_DAYS` | `30` | Validity period for offline enrollment certs |
-
-USB agent kernel args (set at build time or in GRUB menu):
-
-| Arg | Description |
-|-----|-------------|
-| `itl.reg_url` | Registration Service URL |
-| `itl.role` | Default node role |
-| `itl.mode` | `ztp` (default) / `offline` / `shell` |
-| `itl.target_disk` | Target disk device (auto-detected if omitted) |
-| `itl.auto_confirm` | `yes` to skip confirmation prompts |
-
----
-
 ## Machine lifecycle
 
+```mermaid
+stateDiagram-v2
+    [*] --> pending_approval : POST /register
+    pending_approval --> registered : POST /approve (admin)
+    pending_approval --> rejected : POST /approve — reject
+    pending_approval --> registered : POST /enroll (cert, offline)
+    registered --> attested : config token consumed + POST /attest
+    rejected --> [*]
+    attested --> [*]
 ```
-pending_approval  →  registered  →  attested
-                  ↘
-                   rejected
-```
-
-A machine enters `pending_approval` after calling `/register`. An admin must call `/approve` (or the machine self-approves via the offline cert enrollment path). After the one-time config token is consumed and `/attest` is called successfully the machine reaches `attested`.
 
 ---
 

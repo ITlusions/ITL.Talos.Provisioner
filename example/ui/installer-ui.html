@@ -1,0 +1,978 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NovOS Installer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=DM+Mono:wght@300;400&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --glass: rgba(255,255,255,0.07);
+    --glass-border: rgba(255,255,255,0.13);
+    --glass-strong: rgba(255,255,255,0.12);
+    --accent: #5b9cf6;
+    --accent2: #a78bfa;
+    --accent3: #34d399;
+    --danger: #f87171;
+    --text: rgba(255,255,255,0.92);
+    --text-muted: rgba(255,255,255,0.45);
+    --text-dim: rgba(255,255,255,0.65);
+  }
+
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    font-family: 'Outfit', sans-serif;
+    background: #060914;
+    color: var(--text);
+  }
+
+  /* ─── AURORA BACKGROUND ─────────────────────────── */
+  .bg {
+    position: fixed; inset: 0; z-index: 0;
+    background:
+      radial-gradient(ellipse 80% 60% at 15% 20%, rgba(91,156,246,0.18) 0%, transparent 60%),
+      radial-gradient(ellipse 60% 50% at 85% 80%, rgba(167,139,250,0.15) 0%, transparent 55%),
+      radial-gradient(ellipse 50% 40% at 50% 50%, rgba(52,211,153,0.07) 0%, transparent 60%),
+      radial-gradient(ellipse 100% 80% at 50% -10%, rgba(15,23,42,0.9) 0%, transparent 80%),
+      linear-gradient(160deg, #060914 0%, #0a0f1e 40%, #070c18 100%);
+  }
+
+  .bg::before {
+    content: '';
+    position: absolute; inset: 0;
+    background-image:
+      radial-gradient(1px 1px at 20% 30%, rgba(255,255,255,0.4) 0%, transparent 100%),
+      radial-gradient(1px 1px at 80% 15%, rgba(255,255,255,0.3) 0%, transparent 100%),
+      radial-gradient(1px 1px at 40% 70%, rgba(255,255,255,0.25) 0%, transparent 100%),
+      radial-gradient(1px 1px at 65% 45%, rgba(255,255,255,0.35) 0%, transparent 100%),
+      radial-gradient(1px 1px at 10% 55%, rgba(255,255,255,0.2) 0%, transparent 100%),
+      radial-gradient(1px 1px at 90% 65%, rgba(255,255,255,0.3) 0%, transparent 100%),
+      radial-gradient(1px 1px at 55% 90%, rgba(255,255,255,0.2) 0%, transparent 100%),
+      radial-gradient(1.5px 1.5px at 30% 10%, rgba(255,255,255,0.5) 0%, transparent 100%),
+      radial-gradient(1px 1px at 75% 35%, rgba(200,200,255,0.4) 0%, transparent 100%);
+  }
+
+  .aurora-orb {
+    position: fixed; border-radius: 50%; filter: blur(80px);
+    animation: drift 18s ease-in-out infinite alternate;
+    pointer-events: none; z-index: 0;
+  }
+  .orb1 { width: 500px; height: 350px; top: -80px; left: -100px; background: rgba(91,156,246,0.12); animation-duration: 22s; }
+  .orb2 { width: 400px; height: 400px; bottom: -100px; right: -80px; background: rgba(167,139,250,0.10); animation-duration: 28s; animation-delay: -8s; }
+  .orb3 { width: 300px; height: 200px; top: 50%; left: 50%; transform: translate(-50%,-50%); background: rgba(52,211,153,0.06); animation-duration: 35s; animation-delay: -14s; }
+
+  @keyframes drift {
+    0% { transform: translate(0,0) scale(1); }
+    33% { transform: translate(30px,-20px) scale(1.05); }
+    66% { transform: translate(-20px,30px) scale(0.95); }
+    100% { transform: translate(15px,-10px) scale(1.02); }
+  }
+
+  /* ─── LAYOUT ─────────────────────────────────────── */
+  .installer {
+    position: relative; z-index: 1;
+    display: flex; align-items: center; justify-content: center;
+    width: 100vw; height: 100vh;
+    padding: 20px;
+  }
+
+  .window {
+    width: 860px; max-width: 100%;
+    background: rgba(8,14,30,0.75);
+    backdrop-filter: blur(40px) saturate(180%);
+    -webkit-backdrop-filter: blur(40px) saturate(180%);
+    border: 1px solid var(--glass-border);
+    border-radius: 20px;
+    overflow: hidden;
+    box-shadow:
+      0 0 0 1px rgba(255,255,255,0.04) inset,
+      0 40px 80px rgba(0,0,0,0.6),
+      0 0 120px rgba(91,156,246,0.08);
+    animation: windowIn 0.6s cubic-bezier(0.34,1.56,0.64,1) both;
+  }
+
+  @keyframes windowIn {
+    from { opacity: 0; transform: scale(0.94) translateY(20px); }
+    to   { opacity: 1; transform: scale(1) translateY(0); }
+  }
+
+  /* ─── TITLEBAR ───────────────────────────────────── */
+  .titlebar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 20px;
+    background: rgba(255,255,255,0.03);
+    border-bottom: 1px solid var(--glass-border);
+  }
+  .titlebar-dots { display: flex; gap: 7px; }
+  .dot {
+    width: 12px; height: 12px; border-radius: 50%;
+    transition: filter 0.2s;
+    cursor: pointer;
+  }
+  .dot:hover { filter: brightness(1.3); }
+  .dot-red   { background: #ff5f57; }
+  .dot-amber { background: #ffbd2e; }
+  .dot-green { background: #28c840; }
+  .titlebar-title {
+    font-size: 13px; font-weight: 400;
+    color: var(--text-muted);
+    letter-spacing: 0.05em;
+    font-family: 'DM Mono', monospace;
+  }
+  .titlebar-tag {
+    font-size: 11px; font-weight: 500;
+    color: rgba(91,156,246,0.7);
+    background: rgba(91,156,246,0.1);
+    border: 1px solid rgba(91,156,246,0.2);
+    padding: 3px 10px; border-radius: 20px;
+    font-family: 'DM Mono', monospace;
+    letter-spacing: 0.04em;
+  }
+
+  /* ─── BODY ───────────────────────────────────────── */
+  .body { display: flex; height: 540px; }
+
+  /* ─── SIDEBAR ────────────────────────────────────── */
+  .sidebar {
+    width: 220px; flex-shrink: 0;
+    background: rgba(255,255,255,0.025);
+    border-right: 1px solid var(--glass-border);
+    padding: 28px 0 20px;
+    display: flex; flex-direction: column;
+  }
+
+  .sidebar-logo {
+    padding: 0 24px 24px;
+    border-bottom: 1px solid rgba(255,255,255,0.07);
+    margin-bottom: 20px;
+  }
+  .logo-mark {
+    width: 36px; height: 36px; border-radius: 10px;
+    background: linear-gradient(135deg, #5b9cf6, #a78bfa);
+    display: flex; align-items: center; justify-content: center;
+    margin-bottom: 10px;
+    box-shadow: 0 4px 20px rgba(91,156,246,0.35);
+  }
+  .logo-mark svg { width: 20px; height: 20px; }
+  .logo-name { font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
+  .logo-sub { font-size: 11px; color: var(--text-muted); letter-spacing: 0.06em; margin-top: 1px; font-family: 'DM Mono', monospace; }
+
+  .step-nav { flex: 1; padding: 0 12px; }
+
+  .step-item {
+    display: flex; align-items: center; gap: 12px;
+    padding: 10px 12px; border-radius: 10px;
+    margin-bottom: 2px; cursor: pointer;
+    transition: background 0.2s;
+    position: relative;
+  }
+  .step-item:hover:not(.active):not(.done) {
+    background: rgba(255,255,255,0.04);
+  }
+  .step-item.active {
+    background: rgba(91,156,246,0.12);
+  }
+  .step-item.done { opacity: 0.6; }
+
+  .step-num {
+    width: 24px; height: 24px; border-radius: 50%;
+    border: 1.5px solid rgba(255,255,255,0.2);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 600; flex-shrink: 0;
+    color: var(--text-muted);
+    transition: all 0.3s;
+    font-family: 'DM Mono', monospace;
+  }
+  .step-item.active .step-num {
+    border-color: var(--accent);
+    background: rgba(91,156,246,0.2);
+    color: var(--accent);
+    box-shadow: 0 0 12px rgba(91,156,246,0.3);
+  }
+  .step-item.done .step-num {
+    border-color: var(--accent3);
+    background: rgba(52,211,153,0.15);
+    color: var(--accent3);
+  }
+
+  .step-label { font-size: 13px; font-weight: 400; color: var(--text-dim); transition: color 0.2s; }
+  .step-item.active .step-label { color: var(--text); font-weight: 500; }
+
+  .step-connector {
+    position: absolute; left: 22px; top: 34px;
+    width: 2px; height: 18px; margin-left: -1px;
+    background: rgba(255,255,255,0.08);
+  }
+  .step-connector.done { background: rgba(52,211,153,0.3); }
+
+  .sidebar-footer {
+    padding: 0 24px;
+    font-size: 11px; color: var(--text-muted);
+    font-family: 'DM Mono', monospace;
+    border-top: 1px solid rgba(255,255,255,0.07);
+    padding-top: 16px;
+  }
+
+  /* ─── CONTENT ────────────────────────────────────── */
+  .content {
+    flex: 1; padding: 36px 40px 28px;
+    display: flex; flex-direction: column;
+    overflow: hidden; position: relative;
+  }
+
+  .panel {
+    display: none; flex-direction: column; height: 100%;
+    animation: panelIn 0.35s cubic-bezier(0.4,0,0.2,1) both;
+  }
+  .panel.active { display: flex; }
+
+  @keyframes panelIn {
+    from { opacity: 0; transform: translateX(18px); }
+    to   { opacity: 1; transform: translateX(0); }
+  }
+
+  .panel-eyebrow {
+    font-size: 11px; font-weight: 500; letter-spacing: 0.12em;
+    color: var(--accent); text-transform: uppercase; margin-bottom: 8px;
+    font-family: 'DM Mono', monospace;
+  }
+  .panel-title {
+    font-size: 26px; font-weight: 700; letter-spacing: -0.03em;
+    line-height: 1.15; margin-bottom: 6px;
+  }
+  .panel-sub {
+    font-size: 14px; color: var(--text-muted);
+    margin-bottom: 28px; line-height: 1.6;
+  }
+
+  /* ─── CARDS ──────────────────────────────────────── */
+  .card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+  .card-grid-3 { grid-template-columns: 1fr 1fr 1fr; }
+
+  .select-card {
+    border: 1.5px solid var(--glass-border);
+    border-radius: 12px;
+    padding: 16px;
+    cursor: pointer;
+    transition: all 0.2s;
+    background: rgba(255,255,255,0.03);
+    position: relative;
+    overflow: hidden;
+  }
+  .select-card::before {
+    content: ''; position: absolute; inset: 0; opacity: 0;
+    background: linear-gradient(135deg, rgba(91,156,246,0.08), rgba(167,139,250,0.06));
+    transition: opacity 0.2s;
+  }
+  .select-card:hover::before { opacity: 1; }
+  .select-card.selected {
+    border-color: var(--accent);
+    background: rgba(91,156,246,0.08);
+    box-shadow: 0 0 20px rgba(91,156,246,0.15), inset 0 0 0 1px rgba(91,156,246,0.2);
+  }
+  .select-card.selected::before { opacity: 1; }
+
+  .card-icon {
+    font-size: 22px; margin-bottom: 8px;
+    display: block;
+  }
+  .card-title { font-size: 14px; font-weight: 600; margin-bottom: 3px; }
+  .card-desc { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+
+  .check-badge {
+    position: absolute; top: 10px; right: 10px;
+    width: 18px; height: 18px; border-radius: 50%;
+    background: var(--accent); display: none;
+    align-items: center; justify-content: center;
+  }
+  .select-card.selected .check-badge { display: flex; }
+  .check-badge svg { width: 10px; height: 10px; stroke: #fff; fill: none; stroke-width: 2.5; }
+
+  /* ─── FORM ───────────────────────────────────────── */
+  .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+  .form-group { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+  .form-group.last { margin-bottom: 0; }
+  .form-label { font-size: 12px; font-weight: 500; color: var(--text-dim); letter-spacing: 0.04em; }
+
+  .form-input {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid var(--glass-border);
+    border-radius: 9px; padding: 10px 14px;
+    color: var(--text); font-family: 'Outfit', sans-serif; font-size: 14px;
+    outline: none; transition: all 0.2s; width: 100%;
+  }
+  .form-input:focus {
+    border-color: rgba(91,156,246,0.5);
+    background: rgba(91,156,246,0.06);
+    box-shadow: 0 0 0 3px rgba(91,156,246,0.12);
+  }
+  .form-input::placeholder { color: rgba(255,255,255,0.2); }
+
+  select.form-input {
+    appearance: none; cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,0.4)' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 12px center;
+  }
+  select.form-input option { background: #0f1729; }
+
+  /* ─── DISK ───────────────────────────────────────── */
+  .disk-visual {
+    background: rgba(255,255,255,0.04);
+    border: 1px solid var(--glass-border);
+    border-radius: 12px; padding: 18px; margin-bottom: 16px;
+  }
+  .disk-header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .disk-icon { font-size: 20px; }
+  .disk-name { font-size: 14px; font-weight: 600; }
+  .disk-size { font-size: 12px; color: var(--text-muted); margin-left: auto; font-family: 'DM Mono', monospace; }
+
+  .disk-bar {
+    height: 28px; border-radius: 8px; overflow: hidden;
+    background: rgba(255,255,255,0.06);
+    display: flex; margin-bottom: 12px;
+    border: 1px solid rgba(255,255,255,0.06);
+  }
+  .disk-seg {
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 500; font-family: 'DM Mono', monospace;
+    transition: all 0.4s;
+    cursor: default;
+  }
+  .seg-efi   { background: rgba(91,156,246,0.6); width: 2%; min-width: 30px; }
+  .seg-swap  { background: rgba(167,139,250,0.5); width: 4%; min-width: 45px; }
+  .seg-root  { background: linear-gradient(90deg, rgba(52,211,153,0.6), rgba(52,211,153,0.45)); flex: 1; }
+  .seg-free  { background: rgba(255,255,255,0.06); width: 15%; }
+
+  .disk-legend { display: flex; gap: 16px; flex-wrap: wrap; }
+  .legend-item { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
+  .legend-dot { width: 8px; height: 8px; border-radius: 3px; }
+
+  .partition-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+  /* ─── INSTALL PROGRESS ───────────────────────────── */
+  .install-box {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; gap: 0;
+  }
+  .install-spinner {
+    width: 64px; height: 64px; margin-bottom: 28px; position: relative;
+  }
+  .spinner-ring {
+    position: absolute; inset: 0; border-radius: 50%;
+    border: 2px solid transparent;
+  }
+  .ring1 { border-top-color: var(--accent); animation: spin 1.2s linear infinite; }
+  .ring2 { inset: 8px; border-top-color: var(--accent2); animation: spin 1.8s linear infinite reverse; }
+  .ring3 { inset: 16px; border-top-color: var(--accent3); animation: spin 2.4s linear infinite; }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .install-title { font-size: 20px; font-weight: 700; margin-bottom: 8px; }
+  .install-task  { font-size: 13px; color: var(--text-muted); margin-bottom: 28px; min-height: 20px; font-family: 'DM Mono', monospace; }
+
+  .progress-track {
+    width: 100%; max-width: 380px; height: 4px;
+    background: rgba(255,255,255,0.08); border-radius: 4px; overflow: hidden;
+    margin-bottom: 10px;
+  }
+  .progress-fill {
+    height: 100%; border-radius: 4px;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    transition: width 0.8s cubic-bezier(0.4,0,0.2,1);
+    box-shadow: 0 0 12px rgba(91,156,246,0.6);
+  }
+  .progress-pct {
+    font-size: 12px; color: var(--text-muted); font-family: 'DM Mono', monospace;
+  }
+
+  /* ─── DONE ───────────────────────────────────────── */
+  .done-box {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; gap: 0;
+  }
+  .done-circle {
+    width: 72px; height: 72px; border-radius: 50%;
+    background: rgba(52,211,153,0.12);
+    border: 2px solid rgba(52,211,153,0.4);
+    display: flex; align-items: center; justify-content: center;
+    margin-bottom: 24px;
+    box-shadow: 0 0 40px rgba(52,211,153,0.2);
+    animation: popIn 0.5s cubic-bezier(0.34,1.56,0.64,1) both;
+  }
+  @keyframes popIn { from { opacity: 0; transform: scale(0.5); } to { opacity: 1; transform: scale(1); } }
+  .done-circle svg { width: 32px; height: 32px; stroke: var(--accent3); fill: none; stroke-width: 2.5; }
+  .done-title { font-size: 24px; font-weight: 700; margin-bottom: 8px; }
+  .done-sub { font-size: 14px; color: var(--text-muted); margin-bottom: 32px; max-width: 320px; line-height: 1.6; }
+
+  /* ─── FOOTER BUTTONS ─────────────────────────────── */
+  .footer {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 40px;
+    border-top: 1px solid var(--glass-border);
+    background: rgba(255,255,255,0.02);
+  }
+  .btn {
+    padding: 10px 22px; border-radius: 10px; font-family: 'Outfit', sans-serif;
+    font-size: 14px; font-weight: 500; cursor: pointer;
+    border: none; transition: all 0.2s; display: flex; align-items: center; gap: 6px;
+  }
+  .btn-ghost {
+    background: rgba(255,255,255,0.05); color: var(--text-dim);
+    border: 1px solid var(--glass-border);
+  }
+  .btn-ghost:hover { background: rgba(255,255,255,0.09); color: var(--text); }
+  .btn-primary {
+    background: linear-gradient(135deg, #5b9cf6, #818cf8);
+    color: #fff;
+    box-shadow: 0 4px 20px rgba(91,156,246,0.35);
+  }
+  .btn-primary:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 8px 28px rgba(91,156,246,0.45);
+  }
+  .btn-primary:active { transform: translateY(0); }
+  .btn-success {
+    background: linear-gradient(135deg, #10b981, #34d399);
+    color: #fff;
+    box-shadow: 0 4px 20px rgba(52,211,153,0.35);
+  }
+  .btn-danger {
+    background: rgba(248,113,113,0.12); color: var(--danger);
+    border: 1px solid rgba(248,113,113,0.2);
+  }
+  .btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; }
+
+  .btn:disabled { opacity: 0.35; cursor: not-allowed; pointer-events: none; }
+
+  /* ─── SCROLLABLE AREA ────────────────────────────── */
+  .scroll-area { flex: 1; overflow-y: auto; padding-right: 4px; }
+  .scroll-area::-webkit-scrollbar { width: 4px; }
+  .scroll-area::-webkit-scrollbar-track { background: transparent; }
+  .scroll-area::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 4px; }
+
+  /* ─── TOGGLE ─────────────────────────────────────── */
+  .toggle-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+  }
+  .toggle-info .toggle-name { font-size: 14px; font-weight: 500; margin-bottom: 2px; }
+  .toggle-info .toggle-desc { font-size: 12px; color: var(--text-muted); }
+  .toggle-switch {
+    width: 40px; height: 22px; border-radius: 11px;
+    background: rgba(255,255,255,0.12);
+    border: 1px solid rgba(255,255,255,0.12);
+    cursor: pointer; position: relative;
+    flex-shrink: 0; transition: background 0.2s;
+  }
+  .toggle-switch.on { background: rgba(91,156,246,0.5); border-color: rgba(91,156,246,0.5); }
+  .toggle-switch::after {
+    content: ''; position: absolute; top: 2px; left: 2px;
+    width: 16px; height: 16px; border-radius: 50%;
+    background: rgba(255,255,255,0.7); transition: transform 0.2s, background 0.2s;
+  }
+  .toggle-switch.on::after { transform: translateX(18px); background: #fff; }
+
+  /* ─── WELCOME ────────────────────────────────────── */
+  .welcome-hero {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 10px 0;
+  }
+  .welcome-logo {
+    width: 72px; height: 72px; border-radius: 20px;
+    background: linear-gradient(135deg, #5b9cf6, #a78bfa);
+    display: flex; align-items: center; justify-content: center;
+    margin: 0 auto 24px;
+    box-shadow: 0 8px 40px rgba(91,156,246,0.4), 0 0 0 1px rgba(255,255,255,0.1) inset;
+  }
+  .welcome-logo svg { width: 38px; height: 38px; }
+  .welcome-title { font-size: 32px; font-weight: 800; letter-spacing: -0.04em; margin-bottom: 12px; }
+  .welcome-title span { background: linear-gradient(135deg, #5b9cf6, #a78bfa, #34d399); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+  .welcome-sub { font-size: 15px; color: var(--text-muted); max-width: 300px; line-height: 1.6; margin-bottom: 28px; }
+  .welcome-pills { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  .pill {
+    font-size: 11px; font-weight: 500;
+    padding: 5px 12px; border-radius: 20px;
+    background: rgba(255,255,255,0.06); border: 1px solid var(--glass-border);
+    color: var(--text-dim);
+  }
+
+  /* inline input type password show/hide */
+  .input-wrap { position: relative; }
+  .input-wrap .form-input { padding-right: 38px; }
+  .eye-btn {
+    position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+    background: none; border: none; cursor: pointer; padding: 4px;
+    color: var(--text-muted);
+  }
+  .eye-btn:hover { color: var(--text-dim); }
+  .eye-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+</style>
+</head>
+<body>
+
+<div class="bg"></div>
+<div class="aurora-orb orb1"></div>
+<div class="aurora-orb orb2"></div>
+<div class="aurora-orb orb3"></div>
+
+<div class="installer">
+<div class="window">
+
+  <!-- TITLEBAR -->
+  <div class="titlebar">
+    <div class="titlebar-dots">
+      <div class="dot dot-red"></div>
+      <div class="dot dot-amber"></div>
+      <div class="dot dot-green"></div>
+    </div>
+    <span class="titlebar-title">NovOS Installer — v1.0.0</span>
+    <span class="titlebar-tag">LIVE ISO</span>
+  </div>
+
+  <!-- BODY -->
+  <div class="body">
+
+    <!-- SIDEBAR -->
+    <div class="sidebar">
+      <div class="sidebar-logo">
+        <div class="logo-mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round">
+            <polygon points="12,2 22,8 22,16 12,22 2,16 2,8"/>
+            <line x1="12" y1="2" x2="12" y2="22"/>
+            <line x1="2" y1="8" x2="22" y2="8"/>
+            <line x1="2" y1="16" x2="22" y2="16"/>
+          </svg>
+        </div>
+        <div class="logo-name">NovOS</div>
+        <div class="logo-sub">INSTALLER</div>
+      </div>
+
+      <div class="step-nav" id="stepNav">
+        <!-- generated by JS -->
+      </div>
+
+      <div class="sidebar-footer">
+        <div style="margin-bottom:4px;color:rgba(255,255,255,0.3);">disk space needed</div>
+        <div style="color:rgba(91,156,246,0.8);">~6.4 GB</div>
+      </div>
+    </div>
+
+    <!-- CONTENT -->
+    <div class="content" id="content">
+
+      <!-- PANEL 0: Welcome -->
+      <div class="panel active" id="panel-0">
+        <div class="welcome-hero">
+          <div class="welcome-logo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round">
+              <polygon points="12,2 22,8 22,16 12,22 2,16 2,8"/>
+              <line x1="12" y1="2" x2="12" y2="22"/>
+              <line x1="2" y1="8" x2="22" y2="8"/>
+              <line x1="2" y1="16" x2="22" y2="16"/>
+            </svg>
+          </div>
+          <div class="welcome-title">Welcome to <span>NovOS</span></div>
+          <div class="welcome-sub">A modern, privacy-first Linux experience. This installer will guide you through setup in minutes.</div>
+          <div class="welcome-pills">
+            <span class="pill">🔒 Privacy-first</span>
+            <span class="pill">⚡ Fast boot</span>
+            <span class="pill">🎨 Wayland native</span>
+            <span class="pill">🛡️ Secure by default</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANEL 1: Language & Region -->
+      <div class="panel" id="panel-1">
+        <div class="panel-eyebrow">Step 01</div>
+        <div class="panel-title">Language & Region</div>
+        <div class="panel-sub">Choose your language, timezone and keyboard layout.</div>
+        <div class="scroll-area">
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Language</label>
+              <select class="form-input">
+                <option>English (United States)</option>
+                <option>English (United Kingdom)</option>
+                <option selected>Nederlands</option>
+                <option>Deutsch</option>
+                <option>Français</option>
+                <option>Español</option>
+                <option>Italiano</option>
+                <option>日本語</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Region / Timezone</label>
+              <select class="form-input">
+                <option>Europe/Amsterdam</option>
+                <option>Europe/London</option>
+                <option>Europe/Berlin</option>
+                <option>America/New_York</option>
+                <option>America/Los_Angeles</option>
+                <option>Asia/Tokyo</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Keyboard Layout</label>
+              <select class="form-input">
+                <option>Dutch (NL)</option>
+                <option>US English (QWERTY)</option>
+                <option>German (QWERTZ)</option>
+                <option>French (AZERTY)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Number Format</label>
+              <select class="form-input">
+                <option>1.234,56 (EU)</option>
+                <option>1,234.56 (US)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANEL 2: Installation Type -->
+      <div class="panel" id="panel-2">
+        <div class="panel-eyebrow">Step 02</div>
+        <div class="panel-title">Installation Type</div>
+        <div class="panel-sub">Choose how to install NovOS on this machine.</div>
+        <div class="scroll-area">
+          <div class="card-grid" style="margin-bottom:14px">
+            <div class="select-card selected" onclick="selectCard(this,'install-type')">
+              <div class="check-badge"><svg viewBox="0 0 12 12"><polyline points="2,6 5,9 10,3"/></svg></div>
+              <span class="card-icon">⚡</span>
+              <div class="card-title">Clean Install</div>
+              <div class="card-desc">Erase disk and install NovOS. Recommended for new setups.</div>
+            </div>
+            <div class="select-card" onclick="selectCard(this,'install-type')">
+              <div class="check-badge"><svg viewBox="0 0 12 12"><polyline points="2,6 5,9 10,3"/></svg></div>
+              <span class="card-icon">🔀</span>
+              <div class="card-title">Dual Boot</div>
+              <div class="card-desc">Install alongside an existing OS. Preserves existing data.</div>
+            </div>
+            <div class="select-card" onclick="selectCard(this,'install-type')">
+              <div class="check-badge"><svg viewBox="0 0 12 12"><polyline points="2,6 5,9 10,3"/></svg></div>
+              <span class="card-icon">🔧</span>
+              <div class="card-title">Manual Partition</div>
+              <div class="card-desc">Full control over disk layout and mount points.</div>
+            </div>
+            <div class="select-card" onclick="selectCard(this,'install-type')">
+              <div class="check-badge"><svg viewBox="0 0 12 12"><polyline points="2,6 5,9 10,3"/></svg></div>
+              <span class="card-icon">☁️</span>
+              <div class="card-title">Minimal (Server)</div>
+              <div class="card-desc">Headless, no GUI. Optimized for server workloads.</div>
+            </div>
+          </div>
+          <div class="disk-visual">
+            <div class="disk-header">
+              <span class="disk-icon">💾</span>
+              <span class="disk-name">sda — Samsung 980 Pro</span>
+              <span class="disk-size">512 GB NVMe</span>
+            </div>
+            <div class="disk-bar">
+              <div class="disk-seg seg-efi">EFI</div>
+              <div class="disk-seg seg-swap">SWAP</div>
+              <div class="disk-seg seg-root" style="display:flex;align-items:center;justify-content:center;font-size:11px;font-family:'DM Mono',monospace;">/ root — 430 GB ext4</div>
+              <div class="disk-seg seg-free" style="display:flex;align-items:center;justify-content:center;font-size:11px;color:rgba(255,255,255,0.3);font-family:'DM Mono',monospace;">free</div>
+            </div>
+            <div class="disk-legend">
+              <div class="legend-item"><div class="legend-dot" style="background:rgba(91,156,246,0.7)"></div>EFI (512 MB)</div>
+              <div class="legend-item"><div class="legend-dot" style="background:rgba(167,139,250,0.6)"></div>SWAP (8 GB)</div>
+              <div class="legend-item"><div class="legend-dot" style="background:rgba(52,211,153,0.6)"></div>/ root (430 GB)</div>
+              <div class="legend-item"><div class="legend-dot" style="background:rgba(255,255,255,0.12)"></div>Unallocated</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANEL 3: Desktop Environment -->
+      <div class="panel" id="panel-3">
+        <div class="panel-eyebrow">Step 03</div>
+        <div class="panel-title">Desktop Environment</div>
+        <div class="panel-sub">Choose your desktop experience. You can change this after install.</div>
+        <div class="scroll-area">
+          <div class="card-grid card-grid-3" style="margin-bottom:16px">
+            <div class="select-card selected" onclick="selectCard(this,'de')">
+              <div class="check-badge"><svg viewBox="0 0 12 12"><polyline points="2,6 5,9 10,3"/></svg></div>
+              <span class="card-icon">🌐</span>
+              <div class="card-title">GNOME 46</div>
+              <div class="card-desc">Clean, modern. 650 MB RAM.</div>
+            </div>
+            <div class="select-card" onclick="selectCard(this,'de')">
+              <div class="check-badge"><svg viewBox="0 0 12 12"><polyline points="2,6 5,9 10,3"/></svg></div>
+              <span class="card-icon">🎯</span>
+              <div class="card-title">KDE Plasma 6</div>
+              <div class="card-desc">Powerful &amp; customizable. 450 MB RAM.</div>
+            </div>
+            <div class="select-card" onclick="selectCard(this,'de')">
+              <div class="check-badge"><svg viewBox="0 0 12 12"><polyline points="2,6 5,9 10,3"/></svg></div>
+              <span class="card-icon">🪟</span>
+              <div class="card-title">Hyprland</div>
+              <div class="card-desc">Wayland tiling WM. 220 MB RAM.</div>
+            </div>
+            <div class="select-card" onclick="selectCard(this,'de')">
+              <div class="check-badge"><svg viewBox="0 0 12 12"><polyline points="2,6 5,9 10,3"/></svg></div>
+              <span class="card-icon">🪶</span>
+              <div class="card-title">XFCE 4</div>
+              <div class="card-desc">Lightweight &amp; fast. 180 MB RAM.</div>
+            </div>
+            <div class="select-card" onclick="selectCard(this,'de')">
+              <div class="check-badge"><svg viewBox="0 0 12 12"><polyline points="2,6 5,9 10,3"/></svg></div>
+              <span class="card-icon">📦</span>
+              <div class="card-title">Cinnamon</div>
+              <div class="card-desc">Traditional look &amp; feel. 400 MB.</div>
+            </div>
+            <div class="select-card" onclick="selectCard(this,'de')">
+              <div class="check-badge"><svg viewBox="0 0 12 12"><polyline points="2,6 5,9 10,3"/></svg></div>
+              <span class="card-icon">🖥️</span>
+              <div class="card-title">None (TTY)</div>
+              <div class="card-desc">Headless / server mode only.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANEL 4: User Setup -->
+      <div class="panel" id="panel-4">
+        <div class="panel-eyebrow">Step 04</div>
+        <div class="panel-title">Create Your Account</div>
+        <div class="panel-sub">Set up the primary user account for this installation.</div>
+        <div class="scroll-area">
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Full Name</label>
+              <input class="form-input" type="text" placeholder="e.g. Niels van der Berg" value="">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Username</label>
+              <input class="form-input" type="text" placeholder="lowercase, no spaces" value="">
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Hostname</label>
+            <input class="form-input" type="text" placeholder="e.g. novos-desktop" value="">
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Password</label>
+              <div class="input-wrap">
+                <input class="form-input" type="password" placeholder="Choose a strong password" id="pw1">
+                <button class="eye-btn" onclick="togglePw('pw1',this)" type="button">
+                  <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Confirm Password</label>
+              <div class="input-wrap">
+                <input class="form-input" type="password" placeholder="Repeat your password" id="pw2">
+                <button class="eye-btn" onclick="togglePw('pw2',this)" type="button">
+                  <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="toggle-row">
+            <div class="toggle-info">
+              <div class="toggle-name">Auto-login</div>
+              <div class="toggle-desc">Skip password on boot (not recommended for shared systems)</div>
+            </div>
+            <div class="toggle-switch" onclick="this.classList.toggle('on')"></div>
+          </div>
+          <div class="toggle-row">
+            <div class="toggle-info">
+              <div class="toggle-name">Encrypt home directory</div>
+              <div class="toggle-desc">Protect your files with eCryptfs encryption</div>
+            </div>
+            <div class="toggle-switch on" onclick="this.classList.toggle('on')"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANEL 5: Installing -->
+      <div class="panel" id="panel-5">
+        <div class="install-box">
+          <div class="install-spinner">
+            <div class="spinner-ring ring1"></div>
+            <div class="spinner-ring ring2"></div>
+            <div class="spinner-ring ring3"></div>
+          </div>
+          <div class="install-title">Installing NovOS</div>
+          <div class="install-task" id="installTask">Preparing partitions...</div>
+          <div class="progress-track" style="width:340px">
+            <div class="progress-fill" id="progressFill" style="width:0%"></div>
+          </div>
+          <div class="progress-pct" id="progressPct">0%</div>
+        </div>
+      </div>
+
+      <!-- PANEL 6: Done -->
+      <div class="panel" id="panel-6">
+        <div class="done-box">
+          <div class="done-circle">
+            <svg viewBox="0 0 32 32"><polyline points="6,16 12,22 26,10"/></svg>
+          </div>
+          <div class="done-title">Installation Complete</div>
+          <div class="done-sub">NovOS has been successfully installed. Remove the installation media and restart your computer to boot into your new system.</div>
+          <div style="display:flex;gap:10px">
+            <button class="btn btn-ghost">
+              <svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><path d="M1 4v6h6M23 20v-6h-6"/><path d="M20.49 9A9 9 0 005.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 013.51 15"/></svg>
+              Continue Live
+            </button>
+            <button class="btn btn-success" onclick="">
+              <svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2"><polyline points="23,4 23,10 17,10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg>
+              Reboot Now
+            </button>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /content -->
+  </div><!-- /body -->
+
+  <!-- FOOTER -->
+  <div class="footer" id="footer">
+    <button class="btn btn-ghost" id="btnBack" onclick="navigate(-1)" disabled>
+      <svg viewBox="0 0 24 24"><polyline points="15,18 9,12 15,6"/></svg>
+      Back
+    </button>
+    <button class="btn btn-primary" id="btnNext" onclick="navigate(1)">
+      Continue
+      <svg viewBox="0 0 24 24"><polyline points="9,18 15,12 9,6"/></svg>
+    </button>
+  </div>
+
+</div><!-- /window -->
+</div><!-- /installer -->
+
+<script>
+const STEPS = [
+  { label: 'Welcome' },
+  { label: 'Language' },
+  { label: 'Disk Setup' },
+  { label: 'Desktop' },
+  { label: 'User Account' },
+  { label: 'Installing' },
+  { label: 'Complete' },
+];
+
+let current = 0;
+
+function buildNav() {
+  const nav = document.getElementById('stepNav');
+  nav.innerHTML = '';
+  STEPS.forEach((s, i) => {
+    const item = document.createElement('div');
+    item.className = 'step-item' + (i === current ? ' active' : '') + (i < current ? ' done' : '');
+    item.innerHTML = `
+      <div class="step-num">${i < current ? '✓' : (i+1)}</div>
+      <div class="step-label">${s.label}</div>
+      ${i < STEPS.length - 1 ? `<div class="step-connector${i < current ? ' done' : ''}"></div>` : ''}
+    `;
+    nav.appendChild(item);
+  });
+}
+
+function showPanel(idx) {
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.getElementById('panel-' + idx).classList.add('active');
+  document.getElementById('btnBack').disabled = idx === 0 || idx === 5;
+  const btnNext = document.getElementById('btnNext');
+  if (idx === 5) {
+    btnNext.style.display = 'none';
+  } else if (idx === 6) {
+    btnNext.style.display = 'none';
+    document.getElementById('footer').style.display = 'none';
+  } else {
+    btnNext.style.display = '';
+    document.getElementById('footer').style.display = '';
+    btnNext.textContent = idx === 4 ? 'Install Now' : 'Continue';
+    if (idx === 4) {
+      btnNext.innerHTML = 'Install Now <svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:#fff;fill:none;stroke-width:2"><polyline points="9,18 15,12 9,6"/></svg>';
+      btnNext.className = 'btn btn-primary';
+    } else {
+      btnNext.innerHTML = 'Continue <svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:#fff;fill:none;stroke-width:2"><polyline points="9,18 15,12 9,6"/></svg>';
+    }
+  }
+}
+
+function navigate(dir) {
+  if (current + dir < 0 || current + dir >= STEPS.length) return;
+  if (current === 4 && dir === 1) {
+    current = 5;
+    buildNav();
+    showPanel(5);
+    startInstall();
+    return;
+  }
+  current += dir;
+  buildNav();
+  showPanel(current);
+}
+
+const TASKS = [
+  'Preparing partitions...',
+  'Formatting /dev/sda2 (ext4)...',
+  'Mounting filesystems...',
+  'Extracting system image...',
+  'Installing core packages...',
+  'Configuring bootloader (GRUB)...',
+  'Setting up locale & timezone...',
+  'Creating user account...',
+  'Installing desktop environment...',
+  'Configuring network manager...',
+  'Generating initramfs...',
+  'Running post-install hooks...',
+  'Cleaning up...',
+  'Finalizing installation...',
+];
+
+function startInstall() {
+  let pct = 0;
+  let taskIdx = 0;
+  const fill = document.getElementById('progressFill');
+  const pctEl = document.getElementById('progressPct');
+  const taskEl = document.getElementById('installTask');
+
+  const interval = setInterval(() => {
+    const step = Math.random() * 4 + 1;
+    pct = Math.min(100, pct + step);
+    fill.style.width = pct + '%';
+    pctEl.textContent = Math.floor(pct) + '%';
+    taskIdx = Math.min(TASKS.length - 1, Math.floor(pct / 100 * TASKS.length));
+    taskEl.textContent = TASKS[taskIdx];
+    if (pct >= 100) {
+      clearInterval(interval);
+      taskEl.textContent = 'Installation complete!';
+      setTimeout(() => {
+        current = 6;
+        buildNav();
+        showPanel(6);
+      }, 900);
+    }
+  }, 280);
+}
+
+function selectCard(el, group) {
+  el.closest('.card-grid, .card-grid-3').querySelectorAll('.select-card').forEach(c => c.classList.remove('selected'));
+  el.classList.add('selected');
+}
+
+function togglePw(id, btn) {
+  const input = document.getElementById(id);
+  input.type = input.type === 'password' ? 'text' : 'password';
+}
+
+buildNav();
+showPanel(0);
+</script>
+</body>
+</html>

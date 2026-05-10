@@ -1,0 +1,1325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ITlusions ServerOS — Installer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600&family=Sora:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --glass-bg: rgba(255,255,255,0.05);
+    --glass-border: rgba(255,255,255,0.12);
+    --glass-blur: blur(24px);
+    --glass-shadow: 0 8px 60px rgba(0,0,0,0.45);
+    --accent: #5af0c4;
+    --accent2: #7c8cff;
+    --accent3: #f05aab;
+    --danger: #ff5a5a;
+    --warn: #ffc35a;
+    --text: rgba(255,255,255,0.92);
+    --text-dim: rgba(255,255,255,0.45);
+    --text-muted: rgba(255,255,255,0.25);
+    --radius: 18px;
+    --radius-sm: 10px;
+    --input-bg: rgba(255,255,255,0.07);
+    --input-border: rgba(255,255,255,0.14);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    font-family: 'Sora', sans-serif;
+    background: #03050f;
+    color: var(--text);
+  }
+
+  /* ── Background ── */
+  #bg {
+    position: fixed; inset: 0; z-index: 0;
+    background:
+      radial-gradient(ellipse 80% 60% at 20% 20%, rgba(92,64,255,0.18) 0%, transparent 60%),
+      radial-gradient(ellipse 60% 50% at 85% 80%, rgba(90,240,196,0.12) 0%, transparent 55%),
+      radial-gradient(ellipse 50% 40% at 55% 45%, rgba(240,90,171,0.08) 0%, transparent 50%),
+      #03050f;
+  }
+  #bg canvas { position: absolute; inset: 0; opacity: 0.55; }
+
+  /* ── Layout ── */
+  #app {
+    position: relative; z-index: 1;
+    width: 100%; height: 100%;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    padding: 24px;
+  }
+
+  /* ── Top bar ── */
+  #topbar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 32px;
+    background: rgba(3,5,15,0.6);
+    backdrop-filter: blur(20px);
+    border-bottom: 1px solid var(--glass-border);
+  }
+  .topbar-brand { display: flex; align-items: center; gap: 10px; }
+  .topbar-brand .logo-icon {
+    width: 28px; height: 28px;
+    background: linear-gradient(135deg, var(--accent2), var(--accent));
+    border-radius: 7px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 700; color: #fff;
+    font-family: 'JetBrains Mono', monospace;
+  }
+  .topbar-brand span { font-size: 13px; font-weight: 500; letter-spacing: .04em; color: var(--text-dim); }
+  .topbar-brand span b { color: var(--text); font-weight: 600; }
+  .topbar-right { display: flex; align-items: center; gap: 20px; }
+  .topbar-time { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--text-dim); }
+  .topbar-badge {
+    font-size: 10px; font-family: 'JetBrains Mono', monospace;
+    padding: 3px 9px; border-radius: 20px;
+    background: rgba(90,240,196,0.12); border: 1px solid rgba(90,240,196,0.3);
+    color: var(--accent); letter-spacing: .08em; text-transform: uppercase;
+  }
+
+  /* ── Wizard card ── */
+  #wizard {
+    width: 100%; max-width: 860px;
+    background: var(--glass-bg);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius);
+    box-shadow: var(--glass-shadow);
+    overflow: hidden;
+    animation: fadeUp .5s ease forwards;
+    margin-top: 60px;
+  }
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(24px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  /* ── Step tracker ── */
+  #step-track {
+    display: flex; align-items: center; gap: 0;
+    padding: 20px 32px 0;
+    border-bottom: 1px solid var(--glass-border);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .step-item {
+    display: flex; align-items: center; gap: 8px;
+    padding: 0 0 18px;
+    cursor: default;
+    white-space: nowrap;
+    position: relative;
+  }
+  .step-item::after {
+    content: '';
+    position: absolute; bottom: -1px; left: 0; right: 0; height: 2px;
+    background: transparent; border-radius: 2px;
+    transition: background .3s;
+  }
+  .step-item.active::after { background: var(--accent); }
+  .step-item:not(:last-child) { margin-right: 6px; }
+  .step-dot {
+    width: 22px; height: 22px; border-radius: 50%;
+    border: 1.5px solid var(--text-muted);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 10px; font-family: 'JetBrains Mono', monospace;
+    color: var(--text-muted); font-weight: 600;
+    transition: all .3s; flex-shrink: 0;
+  }
+  .step-item.active .step-dot {
+    border-color: var(--accent); color: var(--accent);
+    background: rgba(90,240,196,0.08);
+    box-shadow: 0 0 12px rgba(90,240,196,0.25);
+  }
+  .step-item.done .step-dot {
+    border-color: var(--accent); background: var(--accent);
+    color: #03050f;
+  }
+  .step-label { font-size: 11px; color: var(--text-muted); font-weight: 500; letter-spacing: .03em; }
+  .step-item.active .step-label { color: var(--text); }
+  .step-item.done .step-label { color: var(--accent); }
+  .step-sep {
+    width: 20px; height: 1px; background: var(--glass-border);
+    margin: 0 4px; flex-shrink: 0; margin-bottom: 18px;
+  }
+
+  /* ── Main content ── */
+  #step-content {
+    padding: 36px 40px 28px;
+    min-height: 380px;
+  }
+
+  .step-panel { display: none; animation: panelIn .35s ease; }
+  .step-panel.active { display: block; }
+  @keyframes panelIn {
+    from { opacity: 0; transform: translateX(18px); }
+    to   { opacity: 1; transform: translateX(0); }
+  }
+
+  .panel-title {
+    font-size: 22px; font-weight: 700; letter-spacing: -.02em;
+    margin-bottom: 6px;
+  }
+  .panel-sub {
+    font-size: 13px; color: var(--text-dim); margin-bottom: 28px; line-height: 1.6;
+  }
+
+  /* ── Mode selector ── */
+  .mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .mode-card {
+    background: rgba(255,255,255,0.04);
+    border: 1.5px solid var(--glass-border);
+    border-radius: var(--radius-sm);
+    padding: 22px 20px; cursor: pointer;
+    transition: all .25s; position: relative; overflow: hidden;
+  }
+  .mode-card::before {
+    content: ''; position: absolute; inset: 0; opacity: 0; transition: opacity .25s;
+    background: linear-gradient(135deg, rgba(90,240,196,0.06), rgba(124,140,255,0.06));
+  }
+  .mode-card:hover { border-color: rgba(255,255,255,0.25); }
+  .mode-card:hover::before { opacity: 1; }
+  .mode-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(90,240,196,0.2), inset 0 0 20px rgba(90,240,196,0.05); }
+  .mode-card.selected::before { opacity: 1; }
+  .mode-icon {
+    font-size: 28px; margin-bottom: 12px;
+    filter: drop-shadow(0 0 8px rgba(90,240,196,0.4));
+  }
+  .mode-title { font-size: 15px; font-weight: 600; margin-bottom: 5px; }
+  .mode-desc { font-size: 12px; color: var(--text-dim); line-height: 1.6; }
+  .mode-badge {
+    position: absolute; top: 12px; right: 12px;
+    font-size: 9px; font-family: 'JetBrains Mono', monospace;
+    letter-spacing: .1em; text-transform: uppercase;
+    padding: 3px 7px; border-radius: 20px;
+  }
+  .badge-manual { background: rgba(124,140,255,0.15); border: 1px solid rgba(124,140,255,0.35); color: var(--accent2); }
+  .badge-auto   { background: rgba(90,240,196,0.12); border: 1px solid rgba(90,240,196,0.3);  color: var(--accent); }
+
+  /* ── Form elements ── */
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .form-grid.full { grid-template-columns: 1fr; }
+  .form-group { display: flex; flex-direction: column; gap: 7px; }
+  .form-group label {
+    font-size: 11px; font-weight: 600; letter-spacing: .07em;
+    text-transform: uppercase; color: var(--text-dim);
+  }
+  .form-group input,
+  .form-group select,
+  .form-group textarea {
+    background: var(--input-bg);
+    border: 1px solid var(--input-border);
+    border-radius: var(--radius-sm);
+    color: var(--text);
+    font-family: 'Sora', sans-serif;
+    font-size: 13px;
+    padding: 10px 14px;
+    outline: none; transition: border-color .2s, box-shadow .2s;
+    width: 100%;
+  }
+  .form-group input:focus,
+  .form-group select:focus,
+  .form-group textarea:focus {
+    border-color: rgba(90,240,196,0.5);
+    box-shadow: 0 0 0 3px rgba(90,240,196,0.08);
+  }
+  .form-group input::placeholder,
+  .form-group textarea::placeholder { color: var(--text-muted); }
+  .form-group select option { background: #0d1220; color: var(--text); }
+  .form-group textarea {
+    font-family: 'JetBrains Mono', monospace; font-size: 12px;
+    resize: vertical; min-height: 160px; line-height: 1.7;
+  }
+  .form-hint { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+
+  /* ── Toggle / radio group ── */
+  .toggle-group { display: flex; gap: 8px; }
+  .toggle-btn {
+    flex: 1; padding: 8px 12px; text-align: center; cursor: pointer;
+    border-radius: var(--radius-sm); font-size: 12px; font-weight: 500;
+    border: 1px solid var(--input-border);
+    background: var(--input-bg); color: var(--text-dim);
+    transition: all .2s;
+  }
+  .toggle-btn:hover { border-color: rgba(255,255,255,0.2); color: var(--text); }
+  .toggle-btn.active {
+    background: rgba(90,240,196,0.1); border-color: rgba(90,240,196,0.4);
+    color: var(--accent);
+  }
+
+  /* ── Disk list ── */
+  .disk-list { display: flex; flex-direction: column; gap: 10px; }
+  .disk-item {
+    display: flex; align-items: center; gap: 14px;
+    padding: 14px 16px;
+    background: var(--input-bg); border: 1.5px solid var(--input-border);
+    border-radius: var(--radius-sm); cursor: pointer; transition: all .2s;
+  }
+  .disk-item:hover { border-color: rgba(255,255,255,0.2); }
+  .disk-item.selected { border-color: var(--accent); background: rgba(90,240,196,0.05); }
+  .disk-icon { font-size: 20px; }
+  .disk-info { flex: 1; }
+  .disk-name { font-size: 13px; font-weight: 600; font-family: 'JetBrains Mono', monospace; }
+  .disk-detail { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
+  .disk-size { font-size: 13px; font-weight: 600; color: var(--accent); font-family: 'JetBrains Mono', monospace; }
+  .disk-bar { width: 100%; height: 4px; background: rgba(255,255,255,0.08); border-radius: 4px; margin-top: 4px; overflow: hidden; }
+  .disk-bar-fill { height: 100%; background: linear-gradient(90deg, var(--accent2), var(--accent)); border-radius: 4px; }
+
+  /* ── Package profiles ── */
+  .pkg-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .pkg-item {
+    padding: 14px 12px; text-align: center; cursor: pointer;
+    background: var(--input-bg); border: 1.5px solid var(--input-border);
+    border-radius: var(--radius-sm); transition: all .2s;
+  }
+  .pkg-item:hover { border-color: rgba(255,255,255,0.2); }
+  .pkg-item.selected { border-color: var(--accent2); background: rgba(124,140,255,0.07); }
+  .pkg-icon { font-size: 22px; margin-bottom: 7px; }
+  .pkg-name { font-size: 12px; font-weight: 600; }
+  .pkg-desc { font-size: 10px; color: var(--text-dim); margin-top: 3px; }
+
+  /* ── Summary ── */
+  .summary-table { width: 100%; border-collapse: collapse; }
+  .summary-table tr td {
+    padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.06);
+    font-size: 13px;
+  }
+  .summary-table tr td:first-child { color: var(--text-dim); width: 200px; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+  .summary-table tr td:last-child { color: var(--text); font-family: 'JetBrains Mono', monospace; font-weight: 500; }
+  .summary-table tr:last-child td { border-bottom: none; }
+  .summary-warn {
+    display: flex; align-items: center; gap: 10px;
+    margin-top: 18px; padding: 12px 16px;
+    background: rgba(255,90,90,0.07); border: 1px solid rgba(255,90,90,0.2);
+    border-radius: var(--radius-sm);
+  }
+  .summary-warn span { font-size: 12px; color: var(--warn); }
+
+  /* ── Progress / installing ── */
+  .install-wrap { text-align: center; padding: 10px 0; }
+  .install-logo-ring {
+    width: 80px; height: 80px; margin: 0 auto 24px;
+    border-radius: 50%;
+    border: 2px solid rgba(90,240,196,0.2);
+    display: flex; align-items: center; justify-content: center;
+    position: relative;
+  }
+  .install-logo-ring::before {
+    content: ''; position: absolute; inset: -4px;
+    border-radius: 50%; border: 2px solid transparent;
+    border-top-color: var(--accent);
+    animation: spin 1.2s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .install-logo-ring .ring-icon { font-size: 30px; }
+  .install-phase { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+  .install-sub { font-size: 12px; color: var(--text-dim); margin-bottom: 22px; font-family: 'JetBrains Mono', monospace; }
+  .progress-track {
+    width: 100%; height: 6px; background: rgba(255,255,255,0.07);
+    border-radius: 6px; overflow: hidden; margin-bottom: 10px;
+  }
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent2), var(--accent));
+    border-radius: 6px;
+    transition: width 1s ease;
+    box-shadow: 0 0 12px rgba(90,240,196,0.4);
+  }
+  .progress-pct { font-size: 11px; color: var(--text-dim); text-align: right; font-family: 'JetBrains Mono', monospace; margin-bottom: 18px; }
+  .log-box {
+    background: rgba(0,0,0,0.35); border: 1px solid var(--glass-border);
+    border-radius: var(--radius-sm); padding: 14px 16px;
+    height: 130px; overflow-y: auto;
+    font-family: 'JetBrains Mono', monospace; font-size: 11px;
+    color: rgba(90,240,196,0.7); text-align: left; line-height: 2;
+    scrollbar-width: thin; scrollbar-color: rgba(90,240,196,0.2) transparent;
+  }
+  .log-line { opacity: 0; animation: logIn .3s ease forwards; }
+  @keyframes logIn { to { opacity: 1; } }
+  .log-ok   { color: var(--accent); }
+  .log-info { color: rgba(255,255,255,0.45); }
+  .log-warn { color: var(--warn); }
+
+  /* ── Complete ── */
+  .complete-wrap { text-align: center; padding: 20px 0; }
+  .complete-icon { font-size: 56px; margin-bottom: 16px; animation: popIn .5s cubic-bezier(.2,1.4,.5,1) forwards; }
+  @keyframes popIn { from { transform: scale(0); } to { transform: scale(1); } }
+  .complete-title { font-size: 24px; font-weight: 700; margin-bottom: 8px; }
+  .complete-sub { font-size: 13px; color: var(--text-dim); margin-bottom: 28px; }
+  .reboot-info {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 12px; font-family: 'JetBrains Mono', monospace;
+    color: var(--text-dim); padding: 10px 18px;
+    background: rgba(255,255,255,0.04); border: 1px solid var(--glass-border);
+    border-radius: 8px;
+  }
+
+  /* ── Unattended YAML editor ── */
+  .yaml-toolbar {
+    display: flex; align-items: center; gap: 8px;
+    margin-bottom: 8px;
+  }
+  .yaml-btn {
+    font-size: 11px; padding: 5px 12px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--glass-border); background: var(--input-bg);
+    color: var(--text-dim); font-family: 'JetBrains Mono', monospace;
+    transition: all .2s;
+  }
+  .yaml-btn:hover { border-color: rgba(90,240,196,0.4); color: var(--accent); }
+  .yaml-status {
+    margin-left: auto; font-size: 11px; font-family: 'JetBrains Mono', monospace;
+    color: var(--accent);
+  }
+
+  /* ── Footer nav ── */
+  #wizard-nav {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 40px 24px;
+    border-top: 1px solid var(--glass-border);
+  }
+  .nav-left { display: flex; align-items: center; gap: 10px; }
+  .nav-right { display: flex; align-items: center; gap: 10px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 10px 22px; border-radius: 10px; cursor: pointer;
+    font-family: 'Sora', sans-serif; font-size: 13px; font-weight: 600;
+    border: none; outline: none; transition: all .2s;
+    text-decoration: none; white-space: nowrap;
+  }
+  .btn-ghost {
+    background: transparent; color: var(--text-dim);
+    border: 1px solid var(--glass-border);
+  }
+  .btn-ghost:hover { border-color: rgba(255,255,255,0.25); color: var(--text); }
+  .btn-primary {
+    background: linear-gradient(135deg, rgba(90,240,196,0.85), rgba(90,200,255,0.85));
+    color: #03050f;
+    box-shadow: 0 4px 20px rgba(90,240,196,0.25);
+  }
+  .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 6px 28px rgba(90,240,196,0.35); }
+  .btn-primary:active { transform: translateY(0); }
+  .btn-danger {
+    background: rgba(255,90,90,0.12); color: var(--danger);
+    border: 1px solid rgba(255,90,90,0.25);
+  }
+  .btn-danger:hover { background: rgba(255,90,90,0.2); }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
+  .step-counter { font-size: 12px; color: var(--text-muted); font-family: 'JetBrains Mono', monospace; }
+
+  /* ── Language selector ── */
+  .lang-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .lang-item {
+    padding: 12px 10px; text-align: center; cursor: pointer;
+    background: var(--input-bg); border: 1.5px solid var(--input-border);
+    border-radius: var(--radius-sm); transition: all .2s;
+  }
+  .lang-item:hover { border-color: rgba(255,255,255,0.2); }
+  .lang-item.selected { border-color: var(--accent); background: rgba(90,240,196,0.05); }
+  .lang-flag { font-size: 20px; margin-bottom: 4px; }
+  .lang-name { font-size: 11px; font-weight: 600; }
+  .lang-code { font-size: 10px; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; }
+
+  /* ── Scrollable content area ── */
+  #step-content { overflow-y: auto; max-height: calc(100vh - 240px); scrollbar-width: thin; scrollbar-color: rgba(90,240,196,0.15) transparent; }
+
+  /* Responsive */
+  @media(max-width:640px) {
+    .form-grid { grid-template-columns: 1fr; }
+    .mode-grid { grid-template-columns: 1fr; }
+    .pkg-grid  { grid-template-columns: repeat(2,1fr); }
+    .lang-grid { grid-template-columns: repeat(2,1fr); }
+    #step-content { padding: 24px 20px 20px; }
+    #wizard-nav   { padding: 16px 20px 20px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="bg"><canvas id="starfield"></canvas></div>
+
+<!-- Top bar -->
+<div id="topbar">
+  <div class="topbar-brand">
+    <div class="logo-icon">IL</div>
+    <span><b>ITlusions</b> ServerOS Installer &nbsp;·&nbsp; v2.1.0-amd64</span>
+  </div>
+  <div class="topbar-right">
+    <span class="topbar-time" id="clock">--:--:--</span>
+    <span class="topbar-badge">Live USB</span>
+  </div>
+</div>
+
+<div id="app">
+  <div id="wizard">
+
+    <!-- Step tracker -->
+    <div id="step-track"></div>
+
+    <!-- Content -->
+    <div id="step-content">
+
+      <!-- STEP 0: Welcome + Language -->
+      <div class="step-panel active" data-step="0">
+        <div class="panel-title">Welcome to the Installer</div>
+        <div class="panel-sub">Select your language to continue. You can change this later in the running system.</div>
+        <div class="lang-grid">
+          <div class="lang-item selected" onclick="selectLang(this,'en_US')">
+            <div class="lang-flag">🇺🇸</div><div class="lang-name">English</div><div class="lang-code">en_US</div>
+          </div>
+          <div class="lang-item" onclick="selectLang(this,'nl_NL')">
+            <div class="lang-flag">🇳🇱</div><div class="lang-name">Nederlands</div><div class="lang-code">nl_NL</div>
+          </div>
+          <div class="lang-item" onclick="selectLang(this,'de_DE')">
+            <div class="lang-flag">🇩🇪</div><div class="lang-name">Deutsch</div><div class="lang-code">de_DE</div>
+          </div>
+          <div class="lang-item" onclick="selectLang(this,'fr_FR')">
+            <div class="lang-flag">🇫🇷</div><div class="lang-name">Français</div><div class="lang-code">fr_FR</div>
+          </div>
+          <div class="lang-item" onclick="selectLang(this,'es_ES')">
+            <div class="lang-flag">🇪🇸</div><div class="lang-name">Español</div><div class="lang-code">es_ES</div>
+          </div>
+          <div class="lang-item" onclick="selectLang(this,'it_IT')">
+            <div class="lang-flag">🇮🇹</div><div class="lang-name">Italiano</div><div class="lang-code">it_IT</div>
+          </div>
+          <div class="lang-item" onclick="selectLang(this,'ja_JP')">
+            <div class="lang-flag">🇯🇵</div><div class="lang-name">日本語</div><div class="lang-code">ja_JP</div>
+          </div>
+          <div class="lang-item" onclick="selectLang(this,'zh_CN')">
+            <div class="lang-flag">🇨🇳</div><div class="lang-name">中文</div><div class="lang-code">zh_CN</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 1: Install mode -->
+      <div class="step-panel" data-step="1">
+        <div class="panel-title">Installation Mode</div>
+        <div class="panel-sub">Choose how you want to proceed. Manual gives full control step-by-step. Unattended uses a preseed config for automated deployment.</div>
+        <div class="mode-grid">
+          <div class="mode-card" onclick="selectMode('manual',this)">
+            <span class="mode-badge badge-manual">Interactive</span>
+            <div class="mode-icon">🧑‍💻</div>
+            <div class="mode-title">Manual Install</div>
+            <div class="mode-desc">Configure each option step-by-step through this wizard. Recommended for single servers or first-time setups.</div>
+          </div>
+          <div class="mode-card" onclick="selectMode('unattended',this)">
+            <span class="mode-badge badge-auto">Automated</span>
+            <div class="mode-icon">🤖</div>
+            <div class="mode-title">Unattended Install</div>
+            <div class="mode-desc">Load or edit a YAML preseed file to fully automate deployment. Ideal for fleet deployments and CI pipelines.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 2: Keyboard -->
+      <div class="step-panel" data-step="2">
+        <div class="panel-title" id="step2-title">Keyboard &amp; Timezone</div>
+        <div class="panel-sub" id="step2-sub">Set your keyboard layout and system timezone.</div>
+        <div id="step2-manual">
+          <div class="form-grid" style="margin-bottom:16px">
+            <div class="form-group">
+              <label>Keyboard Layout</label>
+              <select id="kbd">
+                <option value="us">US English (us)</option>
+                <option value="nl">Dutch (nl)</option>
+                <option value="de">German (de)</option>
+                <option value="fr">French (fr)</option>
+                <option value="uk">UK English (gb)</option>
+                <option value="es">Spanish (es)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Keyboard Variant</label>
+              <select id="kbdvar">
+                <option>Default</option>
+                <option>Dvorak</option>
+                <option>Colemak</option>
+                <option>Workman</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Timezone</label>
+              <select id="tz">
+                <option>Europe/Amsterdam</option>
+                <option>Europe/London</option>
+                <option>Europe/Berlin</option>
+                <option>Europe/Paris</option>
+                <option>UTC</option>
+                <option>America/New_York</option>
+                <option>America/Los_Angeles</option>
+                <option>Asia/Tokyo</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>NTP Server</label>
+              <input type="text" id="ntp" value="pool.ntp.org" placeholder="pool.ntp.org">
+            </div>
+          </div>
+        </div>
+        <div id="step2-unattended" style="display:none">
+          <div class="yaml-toolbar">
+            <button class="yaml-btn" onclick="loadPreset('minimal')">Load: Minimal</button>
+            <button class="yaml-btn" onclick="loadPreset('lamp')">Load: LAMP</button>
+            <button class="yaml-btn" onclick="loadPreset('k8s')">Load: K8s Node</button>
+            <button class="yaml-btn" onclick="loadPreset('docker')">Load: Docker Host</button>
+            <span class="yaml-status" id="yaml-status">● Ready</span>
+          </div>
+          <div class="form-group">
+            <label>Preseed Config (YAML)</label>
+            <textarea id="preseed" spellcheck="false" placeholder="# paste or edit your preseed YAML here..."></textarea>
+            <div class="form-hint">Supports cloud-init compatible syntax. Variables: ${HOSTNAME}, ${IP}, ${GATEWAY}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 3: Disk -->
+      <div class="step-panel" data-step="3">
+        <div class="panel-title">Disk Selection</div>
+        <div class="panel-sub">Select the target disk. <b style="color:var(--danger)">All data on the selected disk will be erased.</b></div>
+        <div class="disk-list" id="disk-list">
+          <div class="disk-item" onclick="selectDisk(this,'/dev/sda')">
+            <div class="disk-icon">💽</div>
+            <div class="disk-info">
+              <div class="disk-name">/dev/sda</div>
+              <div class="disk-detail">Samsung 870 EVO · SATA SSD · 4 partitions</div>
+              <div class="disk-bar"><div class="disk-bar-fill" style="width:34%"></div></div>
+            </div>
+            <div class="disk-size">512 GB</div>
+          </div>
+          <div class="disk-item" onclick="selectDisk(this,'/dev/nvme0n1')">
+            <div class="disk-icon">⚡</div>
+            <div class="disk-info">
+              <div class="disk-name">/dev/nvme0n1</div>
+              <div class="disk-detail">WD Black SN850X · NVMe PCIe 4.0 · 2 partitions</div>
+              <div class="disk-bar"><div class="disk-bar-fill" style="width:12%"></div></div>
+            </div>
+            <div class="disk-size">1 TB</div>
+          </div>
+          <div class="disk-item" onclick="selectDisk(this,'/dev/sdb')">
+            <div class="disk-icon">💽</div>
+            <div class="disk-info">
+              <div class="disk-name">/dev/sdb</div>
+              <div class="disk-detail">Seagate Barracuda · HDD 7200rpm · Empty</div>
+              <div class="disk-bar"><div class="disk-bar-fill" style="width:0%"></div></div>
+            </div>
+            <div class="disk-size">4 TB</div>
+          </div>
+        </div>
+        <div style="margin-top:18px">
+          <div class="form-group">
+            <label>Partition Scheme</label>
+            <div class="toggle-group">
+              <div class="toggle-btn active" onclick="toggleBtn(this)">Whole disk (GPT)</div>
+              <div class="toggle-btn" onclick="toggleBtn(this)">LVM</div>
+              <div class="toggle-btn" onclick="toggleBtn(this)">ZFS</div>
+              <div class="toggle-btn" onclick="toggleBtn(this)">Custom</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 4: Network -->
+      <div class="step-panel" data-step="4">
+        <div class="panel-title">Network Configuration</div>
+        <div class="panel-sub">Configure the primary network interface for this server.</div>
+        <div style="margin-bottom:16px">
+          <div class="form-group">
+            <label>Interface</label>
+            <select id="iface">
+              <option>eth0 — Intel I219-V (1GbE)</option>
+              <option>eth1 — Intel X550-T2 (10GbE)</option>
+              <option>ens3 — Virtio</option>
+            </select>
+          </div>
+        </div>
+        <div style="margin-bottom:16px">
+          <div class="form-group">
+            <label>IP Assignment</label>
+            <div class="toggle-group">
+              <div class="toggle-btn active" id="dhcp-btn" onclick="toggleNetwork('dhcp',this)">DHCP</div>
+              <div class="toggle-btn" id="static-btn" onclick="toggleNetwork('static',this)">Static</div>
+            </div>
+          </div>
+        </div>
+        <div id="static-fields" style="display:none">
+          <div class="form-grid" style="margin-bottom:16px">
+            <div class="form-group">
+              <label>IP Address</label>
+              <input type="text" id="ipaddr" placeholder="192.168.1.100">
+            </div>
+            <div class="form-group">
+              <label>Subnet Mask</label>
+              <input type="text" id="subnet" placeholder="255.255.255.0">
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Gateway</label>
+              <input type="text" id="gw" placeholder="192.168.1.1">
+            </div>
+            <div class="form-group">
+              <label>DNS Servers</label>
+              <input type="text" id="dns" placeholder="1.1.1.1, 8.8.8.8">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 5: Users -->
+      <div class="step-panel" data-step="5">
+        <div class="panel-title">Hostname &amp; Users</div>
+        <div class="panel-sub">Set the server identity and create the initial admin account.</div>
+        <div class="form-grid" style="margin-bottom:16px">
+          <div class="form-group">
+            <label>Hostname</label>
+            <input type="text" id="hostname" placeholder="srv-01" value="srv-01">
+          </div>
+          <div class="form-group">
+            <label>Domain</label>
+            <input type="text" id="domain" placeholder="itlusions.local" value="itlusions.local">
+          </div>
+        </div>
+        <div class="form-grid" style="margin-bottom:16px">
+          <div class="form-group">
+            <label>Admin Username</label>
+            <input type="text" id="user" placeholder="admin" value="admin">
+          </div>
+          <div class="form-group">
+            <label>Full Name</label>
+            <input type="text" id="fullname" placeholder="Server Administrator">
+          </div>
+        </div>
+        <div class="form-grid" style="margin-bottom:16px">
+          <div class="form-group">
+            <label>Password</label>
+            <input type="password" id="pass" placeholder="••••••••••••">
+          </div>
+          <div class="form-group">
+            <label>Confirm Password</label>
+            <input type="password" id="pass2" placeholder="••••••••••••">
+          </div>
+        </div>
+        <div class="form-group">
+          <label>SSH Public Key (optional)</label>
+          <input type="text" id="sshkey" placeholder="ssh-ed25519 AAAA...">
+          <div class="form-hint">Paste your public key to enable passwordless SSH access</div>
+        </div>
+      </div>
+
+      <!-- STEP 6: Packages -->
+      <div class="step-panel" data-step="6">
+        <div class="panel-title">Software Profile</div>
+        <div class="panel-sub">Select a base profile. Additional packages can be installed post-setup.</div>
+        <div class="pkg-grid" id="pkg-grid">
+          <div class="pkg-item selected" onclick="selectPkg(this,'minimal')">
+            <div class="pkg-icon">🪶</div><div class="pkg-name">Minimal</div><div class="pkg-desc">Base system only</div>
+          </div>
+          <div class="pkg-item" onclick="selectPkg(this,'standard')">
+            <div class="pkg-icon">📦</div><div class="pkg-name">Standard</div><div class="pkg-desc">Common server utils</div>
+          </div>
+          <div class="pkg-item" onclick="selectPkg(this,'lamp')">
+            <div class="pkg-icon">🌐</div><div class="pkg-name">LAMP Stack</div><div class="pkg-desc">Apache, MySQL, PHP</div>
+          </div>
+          <div class="pkg-item" onclick="selectPkg(this,'docker')">
+            <div class="pkg-icon">🐳</div><div class="pkg-name">Docker Host</div><div class="pkg-desc">Docker + Compose</div>
+          </div>
+          <div class="pkg-item" onclick="selectPkg(this,'k8s')">
+            <div class="pkg-icon">☸️</div><div class="pkg-name">K8s Node</div><div class="pkg-desc">kubeadm, kubelet</div>
+          </div>
+          <div class="pkg-item" onclick="selectPkg(this,'mail')">
+            <div class="pkg-icon">✉️</div><div class="pkg-name">Mail Server</div><div class="pkg-desc">Postfix + Dovecot</div>
+          </div>
+          <div class="pkg-item" onclick="selectPkg(this,'monitoring')">
+            <div class="pkg-icon">📊</div><div class="pkg-name">Monitoring</div><div class="pkg-desc">Prometheus + Grafana</div>
+          </div>
+          <div class="pkg-item" onclick="selectPkg(this,'storage')">
+            <div class="pkg-icon">🗄️</div><div class="pkg-name">Storage</div><div class="pkg-desc">NFS, Samba, ZFS</div>
+          </div>
+          <div class="pkg-item" onclick="selectPkg(this,'security')">
+            <div class="pkg-icon">🔒</div><div class="pkg-name">Security</div><div class="pkg-desc">Fail2ban, UFW, AppArmor</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 7: Summary -->
+      <div class="step-panel" data-step="7">
+        <div class="panel-title">Review &amp; Confirm</div>
+        <div class="panel-sub">Verify your settings before starting the installation.</div>
+        <table class="summary-table" id="summary-table">
+          <tr><td>Language</td><td id="s-lang">en_US</td></tr>
+          <tr><td>Mode</td><td id="s-mode">Manual</td></tr>
+          <tr><td>Keyboard</td><td id="s-kbd">us · Default</td></tr>
+          <tr><td>Timezone</td><td id="s-tz">Europe/Amsterdam</td></tr>
+          <tr><td>Target Disk</td><td id="s-disk">—</td></tr>
+          <tr><td>Partition Scheme</td><td id="s-part">Whole disk (GPT)</td></tr>
+          <tr><td>Network</td><td id="s-net">DHCP</td></tr>
+          <tr><td>Hostname</td><td id="s-host">srv-01.itlusions.local</td></tr>
+          <tr><td>Admin User</td><td id="s-user">admin</td></tr>
+          <tr><td>Software Profile</td><td id="s-pkg">Minimal</td></tr>
+        </table>
+        <div class="summary-warn">
+          <span>⚠️</span>
+          <span>This will <b>permanently erase</b> the selected disk. Ensure you have backups before proceeding.</span>
+        </div>
+      </div>
+
+      <!-- STEP 8: Installing -->
+      <div class="step-panel" data-step="8">
+        <div class="install-wrap">
+          <div class="install-logo-ring"><div class="ring-icon">🖥️</div></div>
+          <div class="install-phase" id="install-phase">Preparing partitions…</div>
+          <div class="install-sub" id="install-sub">This may take 5–15 minutes depending on hardware</div>
+          <div class="progress-track"><div class="progress-fill" id="prog-fill" style="width:0%"></div></div>
+          <div class="progress-pct" id="prog-pct">0%</div>
+          <div class="log-box" id="log-box"></div>
+        </div>
+      </div>
+
+      <!-- STEP 9: Complete -->
+      <div class="step-panel" data-step="9">
+        <div class="complete-wrap">
+          <div class="complete-icon">✅</div>
+          <div class="complete-title">Installation Complete</div>
+          <div class="complete-sub">Your server has been installed successfully. Remove the USB drive and reboot.</div>
+          <div class="reboot-info">
+            <span>💡</span>
+            <span>Run: <code style="color:var(--accent)">sudo reboot</code> — or press the button below</span>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /#step-content -->
+
+    <!-- Nav -->
+    <div id="wizard-nav">
+      <div class="nav-left">
+        <button class="btn btn-ghost" id="btn-back" onclick="navBack()">← Back</button>
+        <span class="step-counter" id="step-counter">Step 1 of 10</span>
+      </div>
+      <div class="nav-right">
+        <button class="btn btn-ghost" id="btn-shell" onclick="openShell()">Shell</button>
+        <button class="btn btn-primary" id="btn-next" onclick="navNext()">Continue →</button>
+      </div>
+    </div>
+
+  </div><!-- /#wizard -->
+</div>
+
+<script>
+/* ─── State ─── */
+const state = {
+  step: 0,
+  mode: null,          // 'manual' | 'unattended'
+  lang: 'en_US',
+  disk: null,
+  pkg: 'minimal',
+  net: 'dhcp',
+  partScheme: 'Whole disk (GPT)',
+};
+
+/* ─── Steps config ─── */
+const STEPS_MANUAL = [
+  { id: 's0',  label: 'Language' },
+  { id: 's1',  label: 'Mode' },
+  { id: 's2',  label: 'Keyboard' },
+  { id: 's3',  label: 'Disk' },
+  { id: 's4',  label: 'Network' },
+  { id: 's5',  label: 'Users' },
+  { id: 's6',  label: 'Packages' },
+  { id: 's7',  label: 'Review' },
+  { id: 's8',  label: 'Install' },
+  { id: 's9',  label: 'Done' },
+];
+const STEPS_UNATTENDED = [
+  { id: 's0',  label: 'Language' },
+  { id: 's1',  label: 'Mode' },
+  { id: 's2',  label: 'Config' },
+  { id: 's3',  label: 'Disk' },
+  { id: 's7',  label: 'Review' },
+  { id: 's8',  label: 'Install' },
+  { id: 's9',  label: 'Done' },
+];
+let steps = STEPS_MANUAL;
+
+/* ─── Step tracker render ─── */
+function renderTrack() {
+  const t = document.getElementById('step-track');
+  t.innerHTML = '';
+  steps.forEach((s, i) => {
+    if (i > 0) { const sep = document.createElement('div'); sep.className = 'step-sep'; t.appendChild(sep); }
+    const item = document.createElement('div');
+    item.className = 'step-item' + (i === state.step ? ' active' : '') + (i < state.step ? ' done' : '');
+    item.innerHTML = `<div class="step-dot">${i < state.step ? '✓' : i+1}</div><div class="step-label">${s.label}</div>`;
+    t.appendChild(item);
+  });
+}
+
+function renderNav() {
+  const total = steps.length;
+  document.getElementById('step-counter').textContent = `Step ${state.step + 1} of ${total}`;
+  const btnBack = document.getElementById('btn-back');
+  const btnNext = document.getElementById('btn-next');
+  const btnShell = document.getElementById('btn-shell');
+  btnBack.disabled = state.step === 0;
+  const isInstalling = state.step === steps.length - 2; // step 8
+  const isDone = state.step === steps.length - 1;
+  btnShell.style.display = (isInstalling || isDone) ? 'none' : '';
+  if (isDone) {
+    btnNext.textContent = '🔁 Reboot Now';
+    btnNext.className = 'btn btn-primary';
+  } else if (isInstalling) {
+    btnNext.style.display = 'none';
+    btnBack.style.display = 'none';
+  } else if (state.step === steps.findIndex(s=>s.id==='s7')) {
+    btnNext.textContent = '🚀 Begin Installation';
+    btnNext.className = 'btn btn-primary';
+  } else {
+    btnNext.textContent = 'Continue →';
+    btnNext.className = 'btn btn-primary';
+    btnNext.style.display = '';
+    btnBack.style.display = '';
+  }
+}
+
+/* ─── Panel mapping (step index → data-step attr) ─── */
+function getPanelIndex() {
+  // Map current wizard step to the panel data-step
+  const id = steps[state.step].id;
+  const map = { s0:0, s1:1, s2:2, s3:3, s4:4, s5:5, s6:6, s7:7, s8:8, s9:9 };
+  return map[id] ?? 0;
+}
+
+function showPanel() {
+  document.querySelectorAll('.step-panel').forEach(p => p.classList.remove('active'));
+  const idx = getPanelIndex();
+  const panel = document.querySelector(`.step-panel[data-step="${idx}"]`);
+  if (panel) panel.classList.add('active');
+  renderTrack();
+  renderNav();
+}
+
+/* ─── Navigation ─── */
+function navNext() {
+  const isDone = state.step === steps.length - 1;
+  if (isDone) { simulateReboot(); return; }
+  const isReview = steps[state.step].id === 's7';
+  if (isReview) { startInstall(); return; }
+  state.step = Math.min(state.step + 1, steps.length - 1);
+  // When we hit step 1 (mode) and mode already chosen, handle unattended panel
+  if (steps[state.step].id === 's2') updateStep2UI();
+  if (steps[state.step].id === 's7') buildSummary();
+  showPanel();
+}
+
+function navBack() {
+  state.step = Math.max(state.step - 1, 0);
+  showPanel();
+}
+
+/* ─── Mode selection ─── */
+function selectMode(mode, el) {
+  state.mode = mode;
+  document.querySelectorAll('.mode-card').forEach(c => c.classList.remove('selected'));
+  el.classList.add('selected');
+  if (mode === 'unattended') {
+    steps = STEPS_UNATTENDED;
+  } else {
+    steps = STEPS_MANUAL;
+  }
+}
+
+function updateStep2UI() {
+  const manual = document.getElementById('step2-manual');
+  const unatt  = document.getElementById('step2-unattended');
+  const title  = document.getElementById('step2-title');
+  const sub    = document.getElementById('step2-sub');
+  if (state.mode === 'unattended') {
+    manual.style.display = 'none';
+    unatt.style.display  = '';
+    title.textContent = 'Preseed Configuration';
+    sub.textContent   = 'Load a template or paste your custom YAML preseed config below.';
+    if (!document.getElementById('preseed').value) loadPreset('minimal');
+  } else {
+    manual.style.display = '';
+    unatt.style.display  = 'none';
+    title.textContent = 'Keyboard & Timezone';
+    sub.textContent   = 'Set your keyboard layout and system timezone.';
+  }
+}
+
+/* ─── Lang ─── */
+function selectLang(el, lang) {
+  state.lang = lang;
+  document.querySelectorAll('.lang-item').forEach(i => i.classList.remove('selected'));
+  el.classList.add('selected');
+}
+
+/* ─── Disk ─── */
+function selectDisk(el, dev) {
+  state.disk = dev;
+  document.querySelectorAll('.disk-item').forEach(i => i.classList.remove('selected'));
+  el.classList.add('selected');
+}
+
+/* ─── Network ─── */
+function toggleNetwork(mode, el) {
+  state.net = mode;
+  document.querySelectorAll('#wizard .toggle-btn').forEach(b => {
+    if (b.id === 'dhcp-btn' || b.id === 'static-btn') b.classList.remove('active');
+  });
+  el.classList.add('active');
+  document.getElementById('static-fields').style.display = (mode === 'static') ? '' : 'none';
+}
+
+/* ─── Toggle btn group ─── */
+function toggleBtn(el) {
+  const group = el.closest('.toggle-group');
+  group.querySelectorAll('.toggle-btn').forEach(b => b.classList.remove('active'));
+  el.classList.add('active');
+  state.partScheme = el.textContent.trim();
+}
+
+/* ─── Packages ─── */
+function selectPkg(el, pkg) {
+  state.pkg = pkg;
+  document.querySelectorAll('.pkg-item').forEach(i => i.classList.remove('selected'));
+  el.classList.add('selected');
+}
+
+/* ─── Summary ─── */
+function buildSummary() {
+  const hostname = document.getElementById('hostname')?.value || 'srv-01';
+  const domain   = document.getElementById('domain')?.value   || 'local';
+  const user     = document.getElementById('user')?.value     || 'admin';
+  const kbd      = document.getElementById('kbd')?.value      || 'us';
+  const kbdvar   = document.getElementById('kbdvar')?.value   || 'Default';
+  const tz       = document.getElementById('tz')?.value       || 'UTC';
+  const iface    = document.getElementById('iface')?.value    || '';
+  const netStr   = state.net === 'dhcp' ? `DHCP (${iface.split(' ')[0]})` : `Static — ${document.getElementById('ipaddr')?.value || '?'}`;
+  document.getElementById('s-lang').textContent = state.lang;
+  document.getElementById('s-mode').textContent = state.mode === 'unattended' ? 'Unattended (preseed)' : 'Manual';
+  document.getElementById('s-kbd').textContent  = `${kbd} · ${kbdvar}`;
+  document.getElementById('s-tz').textContent   = tz;
+  document.getElementById('s-disk').textContent = state.disk || '(none selected)';
+  document.getElementById('s-part').textContent = state.partScheme;
+  document.getElementById('s-net').textContent  = netStr;
+  document.getElementById('s-host').textContent = `${hostname}.${domain}`;
+  document.getElementById('s-user').textContent = user;
+  document.getElementById('s-pkg').textContent  = state.pkg.charAt(0).toUpperCase() + state.pkg.slice(1);
+}
+
+/* ─── Preseed presets ─── */
+const presets = {
+  minimal: `# ITlusions Preseed — Minimal Server
+locale: en_US.UTF-8
+keyboard:
+  layout: us
+  variant: ""
+timezone: Europe/Amsterdam
+ntp: pool.ntp.org
+
+storage:
+  layout: gpt
+  disk: /dev/sda
+  swap: 4G
+
+network:
+  interface: eth0
+  method: dhcp
+
+users:
+  - name: admin
+    groups: sudo
+    shell: /bin/bash
+    ssh_authorized_keys: []
+
+packages:
+  profile: minimal
+  extra:
+    - curl
+    - vim
+    - htop
+
+postinstall:
+  - systemctl enable ssh
+`,
+  lamp: `# ITlusions Preseed — LAMP Stack
+locale: en_US.UTF-8
+keyboard: { layout: us }
+timezone: Europe/Amsterdam
+
+storage:
+  layout: lvm
+  disk: /dev/sda
+  vg: vg0
+  volumes:
+    - { name: root,  size: 20G, mount: /    }
+    - { name: data,  size: 50G, mount: /var }
+    - { name: swap,  size: 4G             }
+
+network:
+  interface: eth0
+  method: static
+  address: 192.168.1.100/24
+  gateway: 192.168.1.1
+  dns: [1.1.1.1, 8.8.8.8]
+
+users:
+  - name: webadmin
+    groups: [sudo, www-data]
+
+packages:
+  profile: lamp
+  extra:
+    - apache2
+    - mysql-server
+    - php8.2
+    - php8.2-mysql
+    - certbot
+
+postinstall:
+  - systemctl enable apache2 mysql
+  - ufw allow 'Apache Full'
+`,
+  k8s: `# ITlusions Preseed — Kubernetes Node
+locale: en_US.UTF-8
+timezone: UTC
+
+storage:
+  layout: gpt
+  disk: /dev/nvme0n1
+  swap: 0G  # swap disabled for k8s
+
+network:
+  interface: eth0
+  method: static
+  address: 10.0.1.\${NODE_IP}/24
+  gateway: 10.0.1.1
+  dns: [10.0.1.53]
+
+users:
+  - name: k8sadmin
+    groups: [sudo]
+    ssh_authorized_keys:
+      - \${SSH_PUBKEY}
+
+packages:
+  profile: k8s
+  extra:
+    - kubelet
+    - kubeadm
+    - kubectl
+    - containerd
+    - nfs-common
+
+kernel:
+  modules: [br_netfilter, overlay]
+  sysctl:
+    net.bridge.bridge-nf-call-iptables: 1
+    net.ipv4.ip_forward: 1
+
+postinstall:
+  - kubeadm config images pull
+`,
+  docker: `# ITlusions Preseed — Docker Host
+locale: en_US.UTF-8
+timezone: Europe/Amsterdam
+
+storage:
+  layout: gpt
+  disk: /dev/sda
+
+network:
+  interface: eth0
+  method: dhcp
+
+users:
+  - name: docker
+    groups: [sudo, docker]
+
+packages:
+  profile: docker
+  extra:
+    - docker-ce
+    - docker-ce-cli
+    - docker-compose-plugin
+    - containerd.io
+
+postinstall:
+  - systemctl enable docker
+  - usermod -aG docker docker
+`
+};
+
+function loadPreset(name) {
+  document.getElementById('preseed').value = presets[name] || '';
+  document.getElementById('yaml-status').textContent = `● Loaded: ${name}`;
+}
+
+/* ─── Install simulation ─── */
+const installLog = [
+  [0,  'info', 'Starting ITlusions ServerOS Installer v2.1.0'],
+  [2,  'info', 'Verifying system hardware…'],
+  [5,  'ok',   'UEFI boot detected — GPT partitioning enabled'],
+  [8,  'info', `Creating partition table on ${() => state.disk || '/dev/sda'}…`],
+  [12, 'ok',   'EFI partition: 512MB → /boot/efi'],
+  [16, 'ok',   'Boot partition: 1GB  → /boot'],
+  [20, 'ok',   'Root partition: remainder → /'],
+  [24, 'info', 'Formatting filesystems…'],
+  [28, 'ok',   'mkfs.fat /boot/efi [done]'],
+  [32, 'ok',   'mkfs.ext4 /boot [done]'],
+  [36, 'ok',   'mkfs.ext4 / [done]'],
+  [40, 'info', 'Bootstrapping base system (debootstrap)…'],
+  [50, 'ok',   'Base system extracted'],
+  [55, 'info', 'Installing kernel and bootloader…'],
+  [60, 'ok',   'linux-image-amd64 installed'],
+  [63, 'ok',   'grub-efi-amd64 installed and configured'],
+  [67, 'info', 'Configuring system…'],
+  [70, 'ok',   'locale: en_US.UTF-8 configured'],
+  [73, 'ok',   'timezone: Europe/Amsterdam set'],
+  [75, 'ok',   'hostname configured'],
+  [78, 'info', 'Creating user accounts…'],
+  [80, 'ok',   'admin account created with sudo privileges'],
+  [82, 'info', 'Installing selected software profile…'],
+  [88, 'ok',   'Profile packages installed'],
+  [90, 'info', 'Running postinstall hooks…'],
+  [92, 'ok',   'SSH service enabled'],
+  [94, 'ok',   'UFW firewall configured (ssh allowed)'],
+  [96, 'info', 'Generating initramfs…'],
+  [98, 'ok',   'initramfs updated'],
+  [100,'ok',   'Installation complete! 🎉'],
+];
+
+const installPhases = {
+  0:  'Preparing partitions…',
+  24: 'Formatting filesystems…',
+  40: 'Installing base system…',
+  55: 'Installing kernel & bootloader…',
+  67: 'Configuring system…',
+  78: 'Setting up users…',
+  82: 'Installing packages…',
+  90: 'Running postinstall hooks…',
+  96: 'Finalizing…',
+};
+
+function startInstall() {
+  state.step++;
+  showPanel();
+  document.getElementById('btn-next').style.display = 'none';
+  document.getElementById('btn-back').style.display = 'none';
+
+  let logIdx = 0;
+  let pct = 0;
+
+  function tick() {
+    if (logIdx >= installLog.length) {
+      setTimeout(() => {
+        state.step++;
+        showPanel();
+      }, 1200);
+      return;
+    }
+    const [target, type, msg] = installLog[logIdx];
+    const targetPct = target;
+
+    // Animate progress to target
+    const step = () => {
+      if (pct < targetPct) {
+        pct = Math.min(pct + 1, targetPct);
+        document.getElementById('prog-fill').style.width = pct + '%';
+        document.getElementById('prog-pct').textContent = pct + '%';
+        // Update phase label
+        for (const [threshold, label] of Object.entries(installPhases).sort((a,b)=>b[0]-a[0])) {
+          if (pct >= parseInt(threshold)) {
+            document.getElementById('install-phase').textContent = label;
+            break;
+          }
+        }
+        setTimeout(step, 30);
+      } else {
+        addLog(type, typeof msg === 'function' ? msg() : msg);
+        logIdx++;
+        setTimeout(tick, targetPct === 100 ? 400 : 200 + Math.random() * 300);
+      }
+    };
+    step();
+  }
+  setTimeout(tick, 600);
+}
+
+function addLog(type, msg) {
+  const box = document.getElementById('log-box');
+  const line = document.createElement('div');
+  line.className = `log-line log-${type}`;
+  const prefix = type === 'ok' ? '[  OK  ]' : type === 'warn' ? '[ WARN ]' : '[ INFO ]';
+  line.textContent = `${prefix}  ${msg}`;
+  box.appendChild(line);
+  box.scrollTop = box.scrollHeight;
+}
+
+function simulateReboot() {
+  document.body.style.transition = 'opacity .8s';
+  document.body.style.opacity = '0';
+  setTimeout(() => {
+    document.body.style.opacity = '1';
+    document.body.style.transition = '';
+  }, 900);
+}
+
+function openShell() {
+  const s = window.open('', '_blank', 'width=800,height=480');
+  s.document.write(`<html><body style="background:#0a0e1a;color:#5af0c4;font-family:'JetBrains Mono',monospace;padding:20px;font-size:13px"><pre>ITlusions Installer Shell (tty2)\n\nroot@live:~# _</pre></body></html>`);
+}
+
+/* ─── Clock ─── */
+function updateClock() {
+  const now = new Date();
+  document.getElementById('clock').textContent = now.toTimeString().split(' ')[0];
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+/* ─── Starfield canvas ─── */
+(function() {
+  const c = document.getElementById('starfield');
+  const ctx = c.getContext('2d');
+  let W, H, stars = [];
+  function resize() {
+    W = c.width  = window.innerWidth;
+    H = c.height = window.innerHeight;
+    stars = Array.from({length: 120}, () => ({
+      x: Math.random()*W, y: Math.random()*H,
+      r: Math.random()*1.2 + 0.2,
+      o: Math.random()*0.6 + 0.1,
+      s: Math.random()*0.003 + 0.001,
+      p: Math.random()*Math.PI*2
+    }));
+  }
+  resize(); window.addEventListener('resize', resize);
+  function draw() {
+    ctx.clearRect(0,0,W,H);
+    const t = Date.now()/1000;
+    stars.forEach(st => {
+      const a = st.o * (0.5 + 0.5*Math.sin(t*st.s*60 + st.p));
+      ctx.beginPath(); ctx.arc(st.x, st.y, st.r, 0, Math.PI*2);
+      ctx.fillStyle = `rgba(200,220,255,${a})`; ctx.fill();
+    });
+    requestAnimationFrame(draw);
+  }
+  draw();
+})();
+
+/* ─── Init ─── */
+state.mode = null;
+showPanel();
+</script>
+</body>
+</html>
