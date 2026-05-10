@@ -129,7 +129,7 @@ STATE.mkdir(parents=True, exist_ok=True)
 def banner(subtitle: str = ""):
     os.system("clear 2>/dev/null || true")
     print(cyan("  ╔══════════════════════════════════════════════════════╗"))
-    print(cyan("  ║") + bold("   ITlusions — Talos HardenedOS Provisioner v1.0    ") + cyan("║"))
+    print(cyan("  ║") + bold("   ITlusions — Talos HardenedOS Onboarder v1.0      ") + cyan("║"))
     if subtitle:
         label = f"  {subtitle:<50}"
         print(cyan("  ║") + label + cyan("║"))

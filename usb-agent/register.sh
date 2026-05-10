@@ -73,7 +73,7 @@ die()  { echo "[ERROR] $*" >&2; exit 1; }
 banner() {
     clear
     echo "╔══════════════════════════════════════════════════════╗"
-    echo "║       ITL Talos Node Provisioner — USB Agent         ║"
+    echo "║       ITL Talos Node Onboarder — USB Agent           ║"
     echo "╠══════════════════════════════════════════════════════╣"
     echo "║  Mode                 : ${OFFLINE_MODE}"
     echo "║  Registration Service : ${REG_URL}"

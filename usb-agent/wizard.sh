@@ -1,5 +1,5 @@
 #!/bin/sh
-# ITL Talos Node Provisioner — Interactive Install Wizard
+# ITL Talos Node Onboarder — Interactive Install Wizard
 # Location  : /etc/itl/wizard.sh  (baked into Alpine USB via apkovl)
 # Auto-start: /etc/local.d/00-itl-wizard.start  (OpenRC local service)
 #
@@ -47,7 +47,7 @@ banner() {
     clear
     printf '\033[1;36m'
     echo "  ╔══════════════════════════════════════════════════════╗"
-    echo "  ║     ITlusions — Talos HardenedOS Provisioner v1.0   ║"
+    echo "  ║     ITlusions — Talos HardenedOS Onboarder v1.0     ║"
     echo "  ╚══════════════════════════════════════════════════════╝"
     printf '\033[0m'
     echo ""

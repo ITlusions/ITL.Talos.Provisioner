@@ -251,7 +251,7 @@ echo "════════════════════════�
 echo "  Offline USB provisioning bundle complete!"
 echo ""
 echo "  Boot the USB on the target hardware."
-echo "  The provisioner will automatically use the pre-baked"
+echo "  The onboarder will automatically use the pre-baked"
 echo "  Talos ISO and machineconfig (no network required)."
 echo ""
 if [ -z "$MACHINE_ID" ]; then
