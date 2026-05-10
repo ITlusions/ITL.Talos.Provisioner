@@ -224,7 +224,8 @@ The URI SAN is verified by `tpm-cert-check.sh` on the Talos node before the cert
 |----------|---------|-------------|
 | `ITL_ADMIN_TOKEN` | *required* | Bearer token for admin endpoints |
 | `ITL_SERVICE_URL` | `http://localhost:8080` | Public URL returned in `config_url` responses |
-| `ITL_ISO_BASE_URL` | GitHub Releases URL | Base URL for Talos role ISOs |
+| `ITL_FACTORY_URL` | `https://factory.talos.dev` | Talos Image Factory base URL |
+| `ITL_TALOS_VERSION` | `v1.9.5` | Talos Linux version to generate ISOs for |
 | `ITL_DB_URL` | `sqlite:////var/lib/itl-reg/db/machines.db` | SQLAlchemy database URL |
 | `ITL_CONFIG_CACHE_DIR` | `/var/lib/itl-reg/configs` | Directory of pre-downloaded Talos base configs |
 | `ITL_ENROLLMENT_CA_DIR` | `/var/lib/itl-reg/ca` | Enrollment CA key material (auto-generated on first start) |

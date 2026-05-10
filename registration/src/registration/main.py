@@ -67,6 +67,8 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Optional
 
+import httpx
+import yaml
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response
 from sqlmodel import Session, SQLModel, create_engine, select
@@ -102,10 +104,11 @@ from .tpm_verifier import compute_ek_fingerprint, fingerprints_match, verify_ek_
 # Config from environment
 # ─────────────────────────────────────────────────────────────────────────────
 
-DB_URL          = os.environ.get("ITL_DB_URL",       "sqlite:////var/lib/itl-reg/machines.db")
-GITHUB_RELEASES = os.environ.get("ITL_ISO_BASE_URL", "https://github.com/ITlusions/ITL.Talos.HardenedOS/releases/latest/download")
-SERVICE_BASE_URL= os.environ.get("ITL_SERVICE_URL",  "https://reg.itlusions.com")
-ADMIN_TOKEN     = os.environ.get("ITL_ADMIN_TOKEN",  "")  # Required in production
+DB_URL           = os.environ.get("ITL_DB_URL",        "sqlite:////var/lib/itl-reg/machines.db")
+SERVICE_BASE_URL = os.environ.get("ITL_SERVICE_URL",   "https://reg.itlusions.com")
+ADMIN_TOKEN      = os.environ.get("ITL_ADMIN_TOKEN",   "")  # Required in production
+FACTORY_URL      = os.environ.get("ITL_FACTORY_URL",  "https://factory.talos.dev")
+TALOS_VERSION    = os.environ.get("ITL_TALOS_VERSION", "v1.9.5")
 
 logging.basicConfig(
     level=logging.INFO,
@@ -113,16 +116,47 @@ logging.basicConfig(
 )
 logger = logging.getLogger("registration")
 
-# Single generic ISO — all roles boot the same image.
-# The Registration Service resolves the correct machineconfig by MAC address
-# Role → ISO filename mapping (matches what the Flavors CI publishes).
-# The USB wizard downloads the role-specific ISO and patches it with the
-# machine's one-time config token URL (GET /api/v1/config/{token}).
-ROLE_ISO_MAP = {
-    "controlplane": "itl-cpstack-controlplane-amd64.iso",
-    "worker-infra": "itl-cpstack-worker-infra-amd64.iso",
-    "worker-app":   "itl-cpstack-worker-app-amd64.iso",
-}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Talos Image Factory helper
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _build_factory_iso_url(config_url: str) -> str:
+    """Post a schematic to the Talos Image Factory and return the ISO download URL.
+
+    The schematic bakes ``talos.config=<config_url>`` into the ISO's kernel
+    command line so the node fetches its own MachineConfig on first boot
+    without any external push step.
+
+    Raises HTTPException(503) when the factory is unreachable.
+    """
+    schematic = {
+        "customization": {
+            "extraKernelArgs": [
+                f"talos.config={config_url}",
+            ]
+        }
+    }
+    try:
+        with httpx.Client(timeout=30) as client:
+            resp = client.post(
+                f"{FACTORY_URL}/schematics",
+                content=yaml.dump(schematic, default_flow_style=False),
+                headers={"Content-Type": "text/yaml"},
+            )
+        resp.raise_for_status()
+        schematic_id = resp.json()["id"]
+    except httpx.HTTPError as exc:
+        logger.error("Talos Image Factory unreachable: %s", exc)
+        raise HTTPException(503, f"Talos Image Factory unavailable: {exc}") from exc
+    except (KeyError, ValueError) as exc:
+        logger.error("Unexpected factory response: %s", exc)
+        raise HTTPException(502, "Unexpected response from Talos Image Factory") from exc
+
+    iso_url = f"{FACTORY_URL}/image/{schematic_id}/{TALOS_VERSION}/metal-amd64.iso"
+    logger.info("Factory schematic created: id=%s url=%s", schematic_id, iso_url)
+    return iso_url
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Database engine
@@ -144,7 +178,7 @@ def get_db():
 async def lifespan(app: FastAPI):
     SQLModel.metadata.create_all(engine)
     logger.info("Database initialised at %s", DB_URL)
-    logger.info("ISO base URL: %s", GITHUB_RELEASES)
+    logger.info("Talos Image Factory: %s (version %s)", FACTORY_URL, TALOS_VERSION)
     logger.info("Service base URL: %s", SERVICE_BASE_URL)
     init_enrollment_ca()
     yield
@@ -246,9 +280,8 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
         db.refresh(machine)
         logger.info("New machine registered: id=%s role=%s ek=%s...", machine.machine_id, machine.role, ek_fingerprint[:12])
 
-    iso_filename = ROLE_ISO_MAP.get(machine.role.value, "itl-cpstack-worker-app-amd64.iso")
-    iso_url      = f"{GITHUB_RELEASES}/{iso_filename}"
-    config_url   = f"{SERVICE_BASE_URL}/api/v1/config/{config_token}"
+    config_url = f"{SERVICE_BASE_URL}/api/v1/config/{config_token}"
+    iso_url    = _build_factory_iso_url(config_url)
 
     return RegisterResponse(
         machine_id   = machine.machine_id,
@@ -855,9 +888,8 @@ def get_offline_bundle(
     db.add(machine)
     db.commit()
 
-    iso_filename = ROLE_ISO_MAP.get(machine.role.value, "itl-cpstack-worker-app-amd64.iso")
-    iso_url      = f"{GITHUB_RELEASES}/{iso_filename}"
-    config_url   = f"{SERVICE_BASE_URL}/api/v1/config/{config_token}"
+    config_url = f"{SERVICE_BASE_URL}/api/v1/config/{config_token}"
+    iso_url    = _build_factory_iso_url(config_url)
 
     # Issue a short-lived enrollment certificate so the machine can self-enroll
     # via POST /api/v1/machines/enroll on first boot — no admin token needed.

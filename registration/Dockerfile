@@ -26,7 +26,8 @@ FROM base AS runtime
 ENV ITL_DB_URL="sqlite:////var/lib/itl-reg/db/machines.db" \
     ITL_CONFIG_CACHE_DIR="/var/lib/itl-reg/configs" \
     ITL_SERVICE_URL="https://reg.itlusions.com" \
-    ITL_ISO_BASE_URL="https://github.com/ITlusions/ITL.Talos.HardenedOS/releases/latest/download"
+    ITL_FACTORY_URL="https://factory.talos.dev" \
+    ITL_TALOS_VERSION="v1.9.5"
 
 VOLUME ["/var/lib/itl-reg"]
 EXPOSE 8080

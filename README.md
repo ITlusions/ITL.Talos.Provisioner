@@ -173,7 +173,8 @@ curl -X POST \
 | Variable | Default (local) | Description |
 |----------|-----------------|-------------|
 | `ITL_SERVICE_URL` | `http://localhost:8080` | Public URL of the Registration Service |
-| `ITL_ISO_BASE_URL` | GitHub Releases | Base URL for Talos role ISOs |
+| `ITL_FACTORY_URL` | `https://factory.talos.dev` | Talos Image Factory base URL |
+| `ITL_TALOS_VERSION` | `v1.9.5` | Talos Linux version to generate ISOs for |
 | `ITL_ADMIN_TOKEN` | *required* | Bearer token for admin endpoints |
 | `ITL_DB_URL` | SQLite | SQLAlchemy database URL |
 | `ITL_CONFIG_CACHE_DIR` | `/var/lib/itl-reg/configs` | Path to cached Talos base configs |

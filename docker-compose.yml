@@ -28,7 +28,8 @@ services:
       ITL_DB_URL:           "sqlite:////var/lib/itl-reg/db/machines.db"
       ITL_CONFIG_CACHE_DIR: "/var/lib/itl-reg/configs"
       ITL_SERVICE_URL:      "${ITL_SERVICE_URL:-http://localhost:8080}"
-      ITL_ISO_BASE_URL:     "${ITL_ISO_BASE_URL:-https://github.com/ITlusions/ITL.Talos.HardenedOS/releases/latest/download}"
+      ITL_FACTORY_URL:      "${ITL_FACTORY_URL:-https://factory.talos.dev}"
+      ITL_TALOS_VERSION:    "${ITL_TALOS_VERSION:-v1.9.5}"
       ITL_ADMIN_TOKEN:      "${ITL_ADMIN_TOKEN:?Set ITL_ADMIN_TOKEN in .env}"
 
     volumes:
