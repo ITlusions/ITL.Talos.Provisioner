@@ -1,4 +1,4 @@
-# Caddyfile — TLS reverse proxy for ITL Machine Registration Service
+# Caddyfile — TLS reverse proxy for ITL Talos Onboarder (registration service)
 # Replace reg.itlusions.com with your actual domain.
 # Caddy auto-provisions a Let's Encrypt cert for the domain.
 

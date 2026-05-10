@@ -161,30 +161,36 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
     If the machine was previously registered (same EK fp) the existing record
     is returned with a fresh one-time config token.
     """
-    # Structural check on EK material
-    try:
-        verify_ek_pem(req.ek_cert_pem, req.ek_source)
-    except ValueError as exc:
-        raise HTTPException(422, f"Invalid EK material: {exc}") from exc
+    # Structural check on EK material and fingerprint verification
+    # Skip when ek_cert_pem is empty (no-TPM node — trust the agent-computed fingerprint)
+    if req.ek_cert_pem:
+        try:
+            verify_ek_pem(req.ek_cert_pem, req.ek_source)
+        except ValueError as exc:
+            raise HTTPException(422, f"Invalid EK material: {exc}") from exc
 
-    # Verify that the computed fingerprint matches what the agent reported
-    computed_fp = compute_ek_fingerprint(req.ek_cert_pem)
-    if not fingerprints_match(computed_fp, req.ek_fingerprint):
-        raise HTTPException(
-            422,
-            f"EK fingerprint mismatch: agent reported {req.ek_fingerprint[:12]}... "
-            f"but computed {computed_fp[:12]}..."
-        )
+        computed_fp = compute_ek_fingerprint(req.ek_cert_pem)
+        if not fingerprints_match(computed_fp, req.ek_fingerprint):
+            raise HTTPException(
+                422,
+                f"EK fingerprint mismatch: agent reported {req.ek_fingerprint[:12]}... "
+                f"but computed {computed_fp[:12]}..."
+            )
+        ek_fingerprint = computed_fp
+    else:
+        # No TPM — accept UUID-derived fingerprint from the agent as-is
+        logger.warning("No EK material provided — registering without TPM verification (ek_source=%s)", req.ek_source)
+        ek_fingerprint = req.ek_fingerprint
 
     # Check for existing registration
     existing: Optional[Machine] = db.exec(
-        select(Machine).where(Machine.ek_fingerprint == computed_fp)
+        select(Machine).where(Machine.ek_fingerprint == ek_fingerprint)
     ).first()
 
     config_token = secrets.token_urlsafe(32)
 
     if existing:
-        logger.info("Re-registration of machine %s (ek=%s...)", existing.machine_id, computed_fp[:12])
+        logger.info("Re-registration of machine %s (ek=%s...)", existing.machine_id, ek_fingerprint[:12])
         # Refresh the config token
         existing.config_token    = config_token
         existing.token_consumed  = False
@@ -199,7 +205,7 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
         role = NodeRole(req.desired_role) if req.desired_role in NodeRole.__members__ else NodeRole.worker_app
         machine = Machine(
             machine_id     = str(uuid.uuid4()),
-            ek_fingerprint = computed_fp,
+            ek_fingerprint = ek_fingerprint,
             ek_source      = req.ek_source,
             hw_uuid        = req.hw_uuid,
             hw_mac         = req.hw_mac,
@@ -212,7 +218,7 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
         db.add(machine)
         db.commit()
         db.refresh(machine)
-        logger.info("New machine registered: id=%s role=%s ek=%s...", machine.machine_id, machine.role, computed_fp[:12])
+        logger.info("New machine registered: id=%s role=%s ek=%s...", machine.machine_id, machine.role, ek_fingerprint[:12])
 
     iso_filename = ROLE_ISO_MAP.get(machine.role.value, "itl-talos-worker-app-amd64.iso")
     iso_url      = f"{GITHUB_RELEASES}/{iso_filename}"

@@ -1,7 +1,7 @@
 version: "3.9"
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# ITL Talos Provisioning Stack
+# ITL Talos Onboarder Stack
 # ═══════════════════════════════════════════════════════════════════════════════
 # Services:
 #   registration  — FastAPI machine registration + config delivery service
@@ -31,9 +31,9 @@ services:
   # ── Registration Service ────────────────────────────────────────────────────
   registration:
     build:
-      context: ../services/machine-registration
+      context: ./registration
       dockerfile: Dockerfile
-    container_name: itl-machine-registration
+    container_name: itl-onboarder-registration
     restart: unless-stopped
 
     environment:
@@ -45,7 +45,6 @@ services:
 
     volumes:
       - reg-data:/var/lib/itl-reg
-      - ./scripts:/app/scripts:ro
 
     networks:
       - internal
@@ -63,7 +62,7 @@ services:
   # ── Caddy TLS Reverse Proxy ─────────────────────────────────────────────────
   caddy:
     image: caddy:2-alpine
-    container_name: itl-reg-caddy
+    container_name: itl-onboarder-caddy
     restart: unless-stopped
 
     ports:

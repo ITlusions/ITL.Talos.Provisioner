@@ -1,0 +1,122 @@
+# Dockerfile.usb-builder
+#
+# Builds a bootable Alpine Linux USB ISO with the ITL Talos Onboarder wizard.
+#
+# Approach: Alpine mkimage (official build toolchain).
+#   1. Clone aports/scripts, inject ITL profile + genapkovl overlay
+#   2. mkimage.sh bakes python3/curl/jq/tpm2-tools into the squashfs
+#      — no runtime apk install needed at boot
+#   3. Post-process with xorriso to add ITL role-selection GRUB menu
+#
+# Boot sequence:
+#   USB → GRUB role menu → Alpine boots → python3 already in squashfs →
+#   tty1::wait → start-wizard.sh → exec python3 /etc/itl/wizard.py →
+#   hardware identity + TPM EK → ZTP register → dd Talos ISO → reboot
+#
+# Build args:
+#   ALPINE_RELEASE   Full Alpine point release  (default: 3.21.3)
+#   ITL_REG_URL      Registration Service URL   (default: https://reg.itlusions.com)
+#   ITL_ROLE         Default node role           (default: worker-app)
+#
+# Output: /usb-agent.iso
+# Write to USB: dd if=usb-agent.iso of=/dev/sdX bs=4M status=progress
+# ─────────────────────────────────────────────────────────────────────────────
+FROM alpine:3.21 AS builder
+
+ARG ALPINE_RELEASE=3.21.3
+ARG ITL_REG_URL=https://reg.itlusions.com
+ARG ITL_ROLE=worker-app
+
+# Expose ARGs as ENV so genapkovl-itl.sh can read them at mkimage runtime
+ENV ITL_REG_URL=${ITL_REG_URL} \
+    ITL_ROLE=${ITL_ROLE}
+
+# ── 1. Install mkimage prerequisites ──────────────────────────────────────────
+RUN apk add --no-cache \
+    abuild alpine-conf syslinux xorriso squashfs-tools \
+    grub grub-bios grub-efi mtools git \
+    fakeroot
+
+# ── 2. Build user + signing key ───────────────────────────────────────────────
+# abuild-keygen must run as non-root; keys go to ~/.abuild/
+RUN adduser -D -G abuild mkbuilder
+USER mkbuilder
+RUN abuild-keygen -a -n
+USER root
+# Trust the generated public key for apk operations in this container
+RUN cp /home/mkbuilder/.abuild/*.pub /etc/apk/keys/
+
+# ── 3. Clone aports scripts (shallow, scripts/ only) ─────────────────────────
+RUN git clone --depth=1 --filter=blob:none --sparse \
+      https://gitlab.alpinelinux.org/alpine/aports.git /aports \
+ && cd /aports && git sparse-checkout set scripts
+
+# ── 4. Inject wizard.py, ITL profile, and genapkovl overlay ──────────────────
+COPY wizard.py        /tmp/wizard.py
+COPY mkimg.itl.sh     /aports/scripts/mkimg.itl.sh
+COPY genapkovl-itl.sh /aports/scripts/genapkovl-itl.sh
+RUN chmod +x /aports/scripts/mkimg.itl.sh \
+             /aports/scripts/genapkovl-itl.sh
+
+# ── 5. Run mkimage.sh ─────────────────────────────────────────────────────────
+# python3, curl, jq, tpm2-tools, openssl are declared in mkimg.itl.sh and
+# baked into the squashfs — no apk add at boot time.
+RUN mkdir -p /output /tmp/mkwork \
+ && chown -R mkbuilder:abuild /output /tmp/mkwork /aports \
+ && chown mkbuilder /tmp/wizard.py
+USER mkbuilder
+RUN sh /aports/scripts/mkimage.sh \
+      --tag    "${ALPINE_RELEASE}" \
+      --outdir /output \
+      --workdir /tmp/mkwork \
+      --arch   x86_64 \
+      --repository "https://dl-cdn.alpinelinux.org/alpine/v3.21/main" \
+      --repository "https://dl-cdn.alpinelinux.org/alpine/v3.21/community" \
+      --profile itl \
+      --hostkeys
+USER root
+
+# ── 6. Replace GRUB menu with ITL role-selection menu ────────────────────────
+RUN ISO=$(ls /output/alpine-itl-*.iso 2>/dev/null | head -1) \
+ && [ -n "$ISO" ] || { echo "ERROR: mkimage produced no ISO"; ls /output/; exit 1; } \
+ && echo "Base ISO: $ISO ($(stat -c %s "$ISO") bytes)" \
+ && xorriso -osirrox on -indev "$ISO" \
+      -extract /boot/grub/grub.cfg /grub-orig.cfg 2>/dev/null \
+ && KERN=$(sed -n 's/.*linux[[:space:]]\+\([^ ]*\).*/\1/p' /grub-orig.cfg | head -1) \
+ && INIT=$(sed -n 's/.*initrd[[:space:]]\+\([^ ]*\).*/\1/p' /grub-orig.cfg | head -1) \
+ && [ -z "$KERN" ] && KERN=/boot/vmlinuz-virt   || true \
+ && [ -z "$INIT" ] && INIT=/boot/initramfs-virt || true \
+ && echo "Kernel: $KERN   Initrd: $INIT" \
+ && COMMON="modules=loop,squashfs,sd-mod,usb-storage quiet nomodeset alpine_dev=cdrom:iso9660 console=tty0 console=ttyS0,115200" \
+ && { \
+    printf 'set timeout=60\nset default=0\n\n' ; \
+    printf 'menuentry "ITL Talos -- Worker Application  [ZTP]" {\n' ; \
+    printf '  linux  %s %s itl.role=worker-app itl.mode=ztp\n'   "$KERN" "$COMMON" ; \
+    printf '  initrd %s\n}\n\n' "$INIT" ; \
+    printf 'menuentry "ITL Talos -- Worker Infrastructure  [ZTP]" {\n' ; \
+    printf '  linux  %s %s itl.role=worker-infra itl.mode=ztp\n' "$KERN" "$COMMON" ; \
+    printf '  initrd %s\n}\n\n' "$INIT" ; \
+    printf 'menuentry "ITL Talos -- Control Plane  [ZTP]" {\n' ; \
+    printf '  linux  %s %s itl.role=controlplane itl.mode=ztp\n' "$KERN" "$COMMON" ; \
+    printf '  initrd %s\n}\n\n' "$INIT" ; \
+    printf 'menuentry "ITL Talos -- Offline Install  [no network]" {\n' ; \
+    printf '  linux  %s %s itl.mode=offline\n'                   "$KERN" "$COMMON" ; \
+    printf '  initrd %s\n}\n\n' "$INIT" ; \
+    printf 'menuentry "Shell only  (no auto-provision)" {\n' ; \
+    printf '  linux  %s %s itl.mode=shell\n'                     "$KERN" "$COMMON" ; \
+    printf '  initrd %s\n}\n\n' "$INIT" ; \
+    printf 'menuentry "Alpine Linux (stock)" {\n' ; \
+    printf '  linux  %s modules=loop,squashfs,sd-mod,usb-storage quiet nomodeset console=tty0\n' "$KERN" ; \
+    printf '  initrd %s\n}\n'   "$INIT" ; \
+    } > /grub.cfg \
+ && xorriso \
+      -indev  "$ISO" \
+      -outdev /output/usb-agent.iso \
+      -boot_image any replay \
+      -map /grub.cfg /boot/grub/grub.cfg \
+      -commit \
+ && echo "usb-agent.iso ready: $(stat -c %s /output/usb-agent.iso) bytes"
+
+# ── Export ────────────────────────────────────────────────────────────────────
+FROM scratch AS export
+COPY --from=builder /output/usb-agent.iso /usb-agent.iso

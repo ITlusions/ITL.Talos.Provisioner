@@ -1,7 +1,7 @@
 [project]
-name = "itl-machine-registration"
+name = "itl-talos-onboarder-registration"
 version = "1.0.0"
-description = "ITL Machine Registration Service — TPM EK-based hardware identity and Talos provisioning"
+description = "ITL Talos Onboarder — Registration Service: TPM EK-based hardware identity and Talos node onboarding"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",

@@ -63,7 +63,7 @@ class Machine(SQLModel, table=True):
 
 class RegisterRequest(BaseModel):
     ek_fingerprint: str
-    ek_cert_pem:    str           # base64-encoded PEM
+    ek_cert_pem:    str           = ""    # base64-encoded PEM; empty when no TPM present
     ek_source:      str           = "cert"
     hw_uuid:        str           = "unknown"
     hw_mac:         str           = "unknown"
