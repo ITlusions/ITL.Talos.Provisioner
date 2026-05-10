@@ -1,121 +1,190 @@
-# Dockerfile.usb-builder
+﻿# Dockerfile.usb-builder
 #
-# Builds a bootable Alpine Linux USB ISO with the ITL Talos Onboarder wizard.
+# Builds a bootable Debian 12 (Bookworm) live USB ISO.
+# Boot: GRUB → Debian live → X11 → Chromium kiosk → http://localhost:8080
+# Backend: FastAPI (uvicorn) serving wizard.html + /api/* endpoints
 #
-# Approach: Alpine mkimage (official build toolchain).
-#   1. Clone aports/scripts, inject ITL profile + genapkovl overlay
-#   2. mkimage.sh bakes python3/curl/jq/tpm2-tools into the squashfs
-#      — no runtime apk install needed at boot
-#   3. Post-process with xorriso to add ITL role-selection GRUB menu
-#
-# Boot sequence:
-#   USB → GRUB role menu → Alpine boots → python3 already in squashfs →
-#   tty1::wait → start-wizard.sh → exec python3 /etc/itl/wizard.py →
-#   hardware identity + TPM EK → ZTP register → dd Talos ISO → reboot
+# Stack baked into the squashfs:
+#   - python3, uvicorn, fastapi, httpx, pydantic (PyPI, no runtime pip)
+#   - chromium, Xorg, xset, unclutter
+#   - tpm2-tools, curl, jq
 #
 # Build args:
-#   ALPINE_RELEASE   Full Alpine point release  (default: 3.21.3)
-#   ITL_REG_URL      Registration Service URL   (default: https://reg.itlusions.com)
-#   ITL_ROLE         Default node role           (default: worker-app)
+#   ITL_REG_URL      Registration Service URL  (default: https://reg.itlusions.com)
+#   ITL_ROLE         Default node role          (default: worker-app)
+#   DEBIAN_RELEASE   Debian codename            (default: bookworm)
 #
-# Output: /usb-agent.iso
-# Write to USB: dd if=usb-agent.iso of=/dev/sdX bs=4M status=progress
+# Output: /output/usb-agent.iso
+# Write:  dd if=usb-agent.iso of=/dev/sdX bs=4M status=progress
 # ─────────────────────────────────────────────────────────────────────────────
-FROM alpine:3.21 AS builder
+FROM debian:bookworm AS builder
 
-ARG ALPINE_RELEASE=3.21.3
 ARG ITL_REG_URL=https://reg.itlusions.com
 ARG ITL_ROLE=worker-app
+ARG DEBIAN_RELEASE=bookworm
 
-# Expose ARGs as ENV so genapkovl-itl.sh can read them at mkimage runtime
 ENV ITL_REG_URL=${ITL_REG_URL} \
-    ITL_ROLE=${ITL_ROLE}
+    ITL_ROLE=${ITL_ROLE} \
+    DEBIAN_FRONTEND=noninteractive
 
-# ── 1. Install mkimage prerequisites ──────────────────────────────────────────
-RUN apk add --no-cache \
-    abuild alpine-conf syslinux xorriso squashfs-tools \
-    grub grub-bios grub-efi mtools git \
-    fakeroot
+# ── 1. Install live-build + helpers ─────────────────────────────────────────
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    live-build \
+    xorriso \
+    isolinux \
+    syslinux-common \
+    grub-pc-bin \
+    grub-efi-amd64-bin \
+    mtools \
+    dosfstools \
+    squashfs-tools \
+    ca-certificates \
+    curl \
+    git \
+ && rm -rf /var/lib/apt/lists/*
 
-# ── 2. Build user + signing key ───────────────────────────────────────────────
-# abuild-keygen must run as non-root; keys go to ~/.abuild/
-RUN adduser -D -G abuild mkbuilder
-USER mkbuilder
-RUN abuild-keygen -a -n
-USER root
-# Trust the generated public key for apk operations in this container
-RUN cp /home/mkbuilder/.abuild/*.pub /etc/apk/keys/
+# ── 2. Prepare live-build config tree ────────────────────────────────────────
+WORKDIR /lb
 
-# ── 3. Clone aports scripts (shallow, scripts/ only) ─────────────────────────
-RUN git clone --depth=1 --filter=blob:none --sparse \
-      https://gitlab.alpinelinux.org/alpine/aports.git /aports \
- && cd /aports && git sparse-checkout set scripts
+RUN lb config \
+    --distribution    "${DEBIAN_RELEASE}" \
+    --architectures   amd64 \
+    --binary-images   iso-hybrid \
+    --bootloader      grub-efi \
+    --debian-installer false \
+    --memtest          none \
+    --iso-application  "ITL Talos HardenedOS Onboarder" \
+    --iso-publisher    "ITLusions" \
+    --iso-volume       "ITL-ONBOARDER" \
+    --apt-recommends   false \
+    --security         true
 
-# ── 4. Inject wizard.py, ITL profile, and genapkovl overlay ──────────────────
-COPY wizard.py        /tmp/wizard.py
-COPY mkimg.itl.sh     /aports/scripts/mkimg.itl.sh
-COPY genapkovl-itl.sh /aports/scripts/genapkovl-itl.sh
-RUN chmod +x /aports/scripts/mkimg.itl.sh \
-             /aports/scripts/genapkovl-itl.sh
+# ── 3. Package lists ─────────────────────────────────────────────────────────
+RUN mkdir -p config/package-lists
 
-# ── 5. Run mkimage.sh ─────────────────────────────────────────────────────────
-# python3, curl, jq, tpm2-tools, openssl are declared in mkimg.itl.sh and
-# baked into the squashfs — no apk add at boot time.
-RUN mkdir -p /output /tmp/mkwork \
- && chown -R mkbuilder:abuild /output /tmp/mkwork /aports \
- && chown mkbuilder /tmp/wizard.py
-USER mkbuilder
-RUN sh /aports/scripts/mkimage.sh \
-      --tag    "${ALPINE_RELEASE}" \
-      --outdir /output \
-      --workdir /tmp/mkwork \
-      --arch   x86_64 \
-      --repository "https://dl-cdn.alpinelinux.org/alpine/v3.21/main" \
-      --repository "https://dl-cdn.alpinelinux.org/alpine/v3.21/community" \
-      --profile itl \
-      --hostkeys
-USER root
+RUN printf '%s\n' \
+    '# System' \
+    'linux-image-amd64' \
+    'live-boot' \
+    'live-boot-initramfs-tools' \
+    'systemd-sysv' \
+    'udev' \
+    'dbus' \
+    'ca-certificates' \
+    'curl' \
+    'wget' \
+    'jq' \
+    'iproute2' \
+    'iputils-ping' \
+    'openssh-client' \
+    'procps' \
+    'util-linux' \
+    'parted' \
+    'hdparm' \
+    '# Python + FastAPI backend' \
+    'python3' \
+    'python3-pip' \
+    'python3-venv' \
+    '# TPM' \
+    'tpm2-tools' \
+    'tpm2-abrmd' \
+    '# X11 kiosk stack' \
+    'xorg' \
+    'xserver-xorg-video-vesa' \
+    'xserver-xorg-video-fbdev' \
+    'xinit' \
+    'x11-xserver-utils' \
+    '# Chromium' \
+    'chromium' \
+    '# Input + UX' \
+    'unclutter' \
+    'xdotool' \
+    '# Fonts' \
+    'fonts-noto' \
+    > config/package-lists/itl.list.chroot
 
-# ── 6. Replace GRUB menu with ITL role-selection menu ────────────────────────
-RUN ISO=$(ls /output/alpine-itl-*.iso 2>/dev/null | head -1) \
- && [ -n "$ISO" ] || { echo "ERROR: mkimage produced no ISO"; ls /output/; exit 1; } \
- && echo "Base ISO: $ISO ($(stat -c %s "$ISO") bytes)" \
- && xorriso -osirrox on -indev "$ISO" \
-      -extract /boot/grub/grub.cfg /grub-orig.cfg 2>/dev/null \
- && KERN=$(sed -n 's/.*linux[[:space:]]\+\([^ ]*\).*/\1/p' /grub-orig.cfg | head -1) \
- && INIT=$(sed -n 's/.*initrd[[:space:]]\+\([^ ]*\).*/\1/p' /grub-orig.cfg | head -1) \
- && [ -z "$KERN" ] && KERN=/boot/vmlinuz-virt   || true \
- && [ -z "$INIT" ] && INIT=/boot/initramfs-virt || true \
- && echo "Kernel: $KERN   Initrd: $INIT" \
- && COMMON="modules=loop,squashfs,sd-mod,usb-storage quiet nomodeset alpine_dev=cdrom:iso9660 console=tty0 console=ttyS0,115200" \
- && { \
-    printf 'set timeout=60\nset default=0\n\n' ; \
-    printf 'menuentry "ITL Talos -- Worker Application  [ZTP]" {\n' ; \
-    printf '  linux  %s %s itl.role=worker-app itl.mode=ztp\n'   "$KERN" "$COMMON" ; \
-    printf '  initrd %s\n}\n\n' "$INIT" ; \
-    printf 'menuentry "ITL Talos -- Worker Infrastructure  [ZTP]" {\n' ; \
-    printf '  linux  %s %s itl.role=worker-infra itl.mode=ztp\n' "$KERN" "$COMMON" ; \
-    printf '  initrd %s\n}\n\n' "$INIT" ; \
-    printf 'menuentry "ITL Talos -- Control Plane  [ZTP]" {\n' ; \
-    printf '  linux  %s %s itl.role=controlplane itl.mode=ztp\n' "$KERN" "$COMMON" ; \
-    printf '  initrd %s\n}\n\n' "$INIT" ; \
-    printf 'menuentry "ITL Talos -- Offline Install  [no network]" {\n' ; \
-    printf '  linux  %s %s itl.mode=offline\n'                   "$KERN" "$COMMON" ; \
-    printf '  initrd %s\n}\n\n' "$INIT" ; \
-    printf 'menuentry "Shell only  (no auto-provision)" {\n' ; \
-    printf '  linux  %s %s itl.mode=shell\n'                     "$KERN" "$COMMON" ; \
-    printf '  initrd %s\n}\n\n' "$INIT" ; \
-    printf 'menuentry "Alpine Linux (stock)" {\n' ; \
-    printf '  linux  %s modules=loop,squashfs,sd-mod,usb-storage quiet nomodeset console=tty0\n' "$KERN" ; \
-    printf '  initrd %s\n}\n'   "$INIT" ; \
-    } > /grub.cfg \
- && xorriso \
-      -indev  "$ISO" \
-      -outdev /output/usb-agent.iso \
-      -boot_image any replay \
-      -map /grub.cfg /boot/grub/grub.cfg \
-      -commit \
- && echo "usb-agent.iso ready: $(stat -c %s /output/usb-agent.iso) bytes"
+# ── 4. Install Python packages into chroot via pip hook ───────────────────────
+RUN mkdir -p config/hooks/live
+
+RUN printf '#!/bin/sh\nset -e\npip3 install --no-cache-dir fastapi==0.115.12 "uvicorn[standard]==0.34.2" httpx==0.28.1 pydantic==2.11.4\n' \
+    > config/hooks/live/0100-pip-install.hook.chroot \
+ && chmod +x config/hooks/live/0100-pip-install.hook.chroot
+
+# ── 5. Stage ITL application files ───────────────────────────────────────────
+RUN mkdir -p config/includes.chroot/etc/itl
+
+COPY app.py          config/includes.chroot/etc/itl/app.py
+COPY wizard.html     config/includes.chroot/etc/itl/wizard.html
+COPY start-wizard.sh config/includes.chroot/etc/itl/start-wizard.sh
+RUN chmod +x config/includes.chroot/etc/itl/start-wizard.sh
+
+# ── 6. Write baked config ─────────────────────────────────────────────────────
+RUN printf 'ITL_REG_URL="%s"\nITL_ROLE="%s"\n' \
+    "${ITL_REG_URL}" "${ITL_ROLE}" \
+    > config/includes.chroot/etc/itl/reg.conf
+
+# ── 7. rc.local — start wizard on boot ───────────────────────────────────────
+RUN printf '#!/bin/sh -e\n. /etc/itl/reg.conf\nexport ITL_REG_URL\nexec /etc/itl/start-wizard.sh &\nexit 0\n' \
+    > config/includes.chroot/etc/rc.local \
+ && chmod +x config/includes.chroot/etc/rc.local
+
+# ── 8. systemd units ──────────────────────────────────────────────────────────
+RUN mkdir -p \
+    config/includes.chroot/etc/systemd/system/getty@tty1.service.d \
+    config/includes.chroot/etc/systemd/system/multi-user.target.wants \
+    config/includes.chroot/lib/systemd/system
+
+# Mask getty on tty1 so our Xorg gets VT1
+RUN printf '[Service]\nExecStart=\n' \
+    > config/includes.chroot/etc/systemd/system/getty@tty1.service.d/override.conf
+
+# rc-local service
+RUN printf '[Unit]\nDescription=ITL Wizard (rc.local)\nConditionFileIsExecutable=/etc/rc.local\nAfter=network.target\n\n[Service]\nType=forking\nExecStart=/etc/rc.local start\nTimeoutSec=0\nRemainAfterExit=yes\n\n[Install]\nWantedBy=multi-user.target\n' \
+    > config/includes.chroot/lib/systemd/system/rc-local.service \
+ && ln -sf /lib/systemd/system/rc-local.service \
+    config/includes.chroot/etc/systemd/system/multi-user.target.wants/rc-local.service
+
+# ── 9. GRUB config ────────────────────────────────────────────────────────────
+RUN mkdir -p config/bootloaders/grub-pc
+
+RUN cat > config/bootloaders/grub-pc/grub.cfg <<'GRUB'
+set timeout=60
+set default=0
+
+menuentry "ITL -- Worker Application  [ZTP]" {
+  search --set=root --label ITL-ONBOARDER
+  linux  /live/vmlinuz boot=live toram quiet splash itl.role=worker-app itl.mode=ztp console=tty1
+  initrd /live/initrd.img
+}
+menuentry "ITL -- Worker Infrastructure  [ZTP]" {
+  search --set=root --label ITL-ONBOARDER
+  linux  /live/vmlinuz boot=live toram quiet splash itl.role=worker-infra itl.mode=ztp console=tty1
+  initrd /live/initrd.img
+}
+menuentry "ITL -- Control Plane  [ZTP]" {
+  search --set=root --label ITL-ONBOARDER
+  linux  /live/vmlinuz boot=live toram quiet splash itl.role=controlplane itl.mode=ztp console=tty1
+  initrd /live/initrd.img
+}
+menuentry "ITL -- Offline Install  [no network]" {
+  search --set=root --label ITL-ONBOARDER
+  linux  /live/vmlinuz boot=live toram quiet splash itl.mode=offline console=tty1
+  initrd /live/initrd.img
+}
+menuentry "Shell only  (no auto-provision)" {
+  search --set=root --label ITL-ONBOARDER
+  linux  /live/vmlinuz boot=live quiet splash itl.mode=shell console=tty1
+  initrd /live/initrd.img
+}
+GRUB
+
+# ── 10. Run live-build ────────────────────────────────────────────────────────
+RUN mkdir -p /output \
+ && lb build 2>&1 | tee /lb-build.log \
+ && ISO=$(ls /lb/*.iso 2>/dev/null | head -1) \
+ && [ -n "$ISO" ] || { echo "ERROR: lb build produced no ISO"; tail -80 /lb-build.log; exit 1; } \
+ && cp "$ISO" /output/usb-agent.iso \
+ && echo "ISO ready: $(stat -c %s /output/usb-agent.iso) bytes"
 
 # ── Export ────────────────────────────────────────────────────────────────────
 FROM scratch AS export

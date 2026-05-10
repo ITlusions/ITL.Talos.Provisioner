@@ -1,59 +1,71 @@
-#!/bin/bash
-# build-usb.sh — Build an Alpine Linux USB image with the ITL registration agent
+﻿#!/bin/bash
+# build-usb.sh — Build a Debian live USB ISO with the ITL Talos Onboarder wizard
 #
-# Prerequisites (on the build host):
-#   - docker (for pulling Alpine and tpm2-tools)
-#   - mtools, syslinux / grub2-mkrescue (for ISO building)
-#   OR use the Docker-based build which handles all deps inside a container.
+# Prerequisites:
+#   - Docker with BuildKit support
 #
 # Output: dist/itl-talos-usb-agent-<date>.iso
-#         (write to USB with: dd if=dist/itl-talos-usb-agent.iso of=/dev/sdX bs=4M status=progress)
 #
 # Usage:
-#   ./build-usb.sh                             # build with defaults
-#   ITL_REG_URL=https://myhost ./build-usb.sh  # bake a custom reg URL
+#   ./build-usb.sh
+#   ITL_REG_URL=https://myhost ./build-usb.sh
+#   ITL_REG_URL=https://myhost ITL_ROLE=controlplane ./build-usb.sh
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
-ALPINE_VERSION="${ALPINE_VERSION:-3.21}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ITL_REG_URL="${ITL_REG_URL:-https://reg.itlusions.com}"
 ITL_ROLE="${ITL_ROLE:-worker-app}"
-DIST_DIR="$(dirname "$0")/../../dist"
+DEBIAN_RELEASE="${DEBIAN_RELEASE:-bookworm}"
+DIST_DIR="${SCRIPT_DIR}/../../dist"
 OUTPUT_ISO="${DIST_DIR}/itl-talos-usb-agent-$(date +%Y%m%d).iso"
 
 mkdir -p "$DIST_DIR"
 
 echo "══════════════════════════════════════════════════════"
-echo "  ITL Talos USB Agent Builder"
-echo "  Alpine version : ${ALPINE_VERSION}"
+echo "  ITL Talos HardenedOS — USB Onboarder Builder"
+echo "  Debian release : ${DEBIAN_RELEASE}"
 echo "  Default reg URL: ${ITL_REG_URL}"
 echo "  Default role   : ${ITL_ROLE}"
 echo "══════════════════════════════════════════════════════"
+echo ""
+echo "  Boot stack: GRUB → Debian live → Xorg → Chromium kiosk"
+echo "  Backend   : FastAPI (uvicorn) on localhost:8080"
+echo "  Wizard UI : Tailwind CSS step wizard"
+echo ""
+echo "  This build runs live-build inside Docker and may take"
+echo "  10-20 minutes depending on network and I/O speed."
+echo ""
 
 TMP_OUT="${DIST_DIR}/__usb_out"
 mkdir -p "${TMP_OUT}"
 
-# ── Build with BuildKit --output to extract the ISO directly ─────────────────
 DOCKER_BUILDKIT=1 docker build \
-    --build-arg ALPINE_VERSION="${ALPINE_VERSION}" \
     --build-arg ITL_REG_URL="${ITL_REG_URL}" \
     --build-arg ITL_ROLE="${ITL_ROLE}" \
+    --build-arg DEBIAN_RELEASE="${DEBIAN_RELEASE}" \
+    --progress=plain \
     --output "type=local,dest=${TMP_OUT}" \
-    -f "$(dirname "$0")/Dockerfile.usb-builder" \
-    "$(dirname "$0")"
+    -f "${SCRIPT_DIR}/Dockerfile.usb-builder" \
+    "${SCRIPT_DIR}"
 
 mv "${TMP_OUT}/usb-agent.iso" "${OUTPUT_ISO}"
 rm -rf "${TMP_OUT}"
 
+ISO_SIZE=$(du -sh "${OUTPUT_ISO}" | cut -f1)
 echo ""
-echo "USB agent ISO built: ${OUTPUT_ISO}"
+echo "══════════════════════════════════════════════════════"
+echo "  USB Onboarder ISO ready"
+echo "  File : ${OUTPUT_ISO}"
+echo "  Size : ${ISO_SIZE}"
 echo ""
-echo "Write to USB drive with:"
-echo "  sudo dd if=${OUTPUT_ISO} of=/dev/sdX bs=4M status=progress"
+echo "  Write to USB:"
+echo "    sudo dd if=${OUTPUT_ISO} of=/dev/sdX bs=4M status=progress"
 echo ""
-echo "The USB will:"
-echo "  1. Boot Alpine Linux"
-echo "  2. Read the TPM EK certificate from the hardware"
-echo "  3. Register with ${ITL_REG_URL}"
-echo "  4. Download the role-specific Talos ISO"
-echo "  5. Write Talos to the local disk and reboot"
+echo "  Boot sequence:"
+echo "    1. GRUB menu — select node role"
+echo "    2. Debian live boots, DHCP"
+echo "    3. Chromium opens http://localhost:8080"
+echo "    4. Wizard: detect → configure → confirm → provision → done"
+echo "    5. Node reboots into Talos HardenedOS"
+echo "══════════════════════════════════════════════════════"
