@@ -11,6 +11,6 @@ profile_itl() {
     title="ITL Talos HardenedOS Onboarder"
     kernel_flavors="virt"
     kernel_cmdline="modules=loop,squashfs,sd-mod,usb-storage quiet nomodeset alpine_dev=cdrom:iso9660 console=tty0 console=ttyS0,115200"
-    apks="$apks python3 curl jq tpm2-tools openssl xorriso"
+    apks="$apks python3 py3-click curl jq tpm2-tools openssl xorriso"
     apkovl="genapkovl-itl.sh"
 }

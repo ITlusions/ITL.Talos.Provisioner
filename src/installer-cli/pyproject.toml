@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "itl-provisioner"
+version = "0.1.0"
+description = "ITL Talos HardenedOS — Node Provisioner CLI"
+requires-python = ">=3.12"
+dependencies = [
+    "click>=8.1",
+]
+
+[project.scripts]
+itl-provision = "itl_provisioner.cli:cli"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/itl_provisioner"]
+
+[tool.hatch.envs.default]
+dependencies = ["pytest", "pytest-cov", "click"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --tb=short"
+
+[tool.coverage.run]
+source = ["itl_provisioner"]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 70

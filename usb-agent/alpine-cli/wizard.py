@@ -273,27 +273,199 @@ def disk_size(dev: str) -> str:
         return "?"
 
 
+# ── GPU / hardware capability detection ──────────────────────────────────────
+# PCI class codes (upper 16 bits of the 24-bit class field):
+#   0x0300  VGA-compatible controller
+#   0x0302  3D controller (NVIDIA / AMD compute-only)
+#   0x0380  Display controller
+_GPU_CLASSES = {"0x0300", "0x0302", "0x0380"}
+
+# Vendor IDs for known GPU manufacturers
+_GPU_VENDORS = {
+    "0x10de": "NVIDIA",
+    "0x1002": "AMD",
+    "0x8086": "Intel",  # iGPU / Arc
+}
+
+
+def detect_gpus() -> list[dict]:
+    """Scan /sys/bus/pci/devices for display/compute controllers.
+
+    Returns a list of dicts: {vendor, vendor_id, device_id, class_id, name}
+    No external binaries required.
+    """
+    gpus: list[dict] = []
+    pci_root = Path("/sys/bus/pci/devices")
+    if not pci_root.exists():
+        return gpus
+
+    for dev in pci_root.iterdir():
+        try:
+            class_raw = (dev / "class").read_text().strip().lower()
+            # class file is a 24-bit hex value, e.g. '0x030200'
+            # Upper two bytes = class + subclass
+            class_id = hex(int(class_raw, 16) >> 8)   # e.g. '0x302'
+            if class_id not in _GPU_CLASSES:
+                continue
+            vendor_id = (dev / "vendor").read_text().strip().lower()
+            device_id = (dev / "device").read_text().strip().lower()
+            vendor_name = _GPU_VENDORS.get(vendor_id, "Unknown")
+            gpus.append({
+                "vendor":    vendor_name,
+                "vendor_id": vendor_id,
+                "device_id": device_id,
+                "class_id":  class_id,
+                "name":      f"{vendor_name} {device_id}",
+            })
+        except OSError:
+            continue
+    return gpus
+
+
+def recommend_role(gpus: list[dict]) -> tuple[str, str]:
+    """Return (recommended_key, reason) based on detected hardware.
+
+    Rules (in priority order):
+      - NVIDIA or AMD discrete GPU → worker-gpu (key '4') — GPU workloads
+      - No GPU, high memory        → worker-infra (key '2') — infra / storage
+      - Default                    → worker-app (key '3')
+    """
+    discrete = [g for g in gpus if g["vendor_id"] in ("0x10de", "0x1002")]
+    if discrete:
+        return "4", f"{discrete[0]['vendor']} GPU detected"
+
+    # Check total RAM: >64 GB → infra role
+    try:
+        meminfo = Path("/proc/meminfo").read_text()
+        m = re.search(r"MemTotal:\s+(\d+) kB", meminfo)
+        if m and int(m.group(1)) > 64 * 1024 * 1024:
+            return "2", "High memory (>64 GB) — infrastructure role recommended"
+    except OSError:
+        pass
+
+    return "3", "Standard hardware — worker-app role recommended"
+
+
+# ── OS Profiles ───────────────────────────────────────────────────────────────
+_PROFILES: dict[str, dict] = {
+    "1": {
+        "id":          "itl-standard",
+        "label":       "ITL Hardened Standard",
+        "description": "Security-hardened Talos with LUKS2, TPM, and kernel hardening",
+        "installer":   "ghcr.io/itlusions/itl-talos-hardened-os-installer:latest",
+        "extensions":  [],
+    },
+    "2": {
+        "id":          "itl-gpu",
+        "label":       "ITL Hardened — GPU / AI",
+        "description": "Standard hardened image + NVIDIA container toolkit for GPU workloads",
+        "installer":   "ghcr.io/itlusions/itl-talos-hardened-os-installer:latest",
+        "extensions":  ["siderolabs/nvidia-container-toolkit"],
+    },
+    "3": {
+        "id":          "itl-storage",
+        "label":       "ITL Hardened — Storage Node",
+        "description": "Optimised for Rook-Ceph, Longhorn, and high-throughput storage workloads",
+        "installer":   "ghcr.io/itlusions/itl-talos-hardened-os-installer:latest",
+        "extensions":  ["siderolabs/iscsi-tools", "siderolabs/util-linux-tools"],
+    },
+    "4": {
+        "id":          "itl-proxmox",
+        "label":       "ITL Hardened — Proxmox / KVM",
+        "description": "Standard hardened image + QEMU guest agent for Proxmox/KVM hypervisors",
+        "installer":   "ghcr.io/itlusions/itl-talos-hardened-os-installer:latest",
+        "extensions":  ["siderolabs/qemu-guest-agent"],
+    },
+    "5": {
+        "id":          "vanilla",
+        "label":       "Vanilla Talos",
+        "description": "Upstream Talos Linux — no ITlusions branding or extensions",
+        "installer":   "ghcr.io/siderolabs/installer:latest",
+        "extensions":  [],
+    },
+}
+
+
+def recommend_profile(gpus: list[dict], role: str) -> tuple[str, str]:
+    """Return (profile_key, reason)."""
+    discrete = [g for g in gpus if g["vendor_id"] in ("0x10de", "0x1002")]
+    if discrete:
+        return "2", f"{discrete[0]['vendor']} GPU detected — GPU profile recommended"
+    if role == "worker-infra":
+        return "3", "Infrastructure role — storage profile recommended"
+    return "1", "Default hardened profile"
+
+
+def select_profile(gpus: list[dict], role: str) -> dict:
+    """Interactive OS profile selection menu. Returns the chosen profile dict."""
+    rec_key, rec_reason = recommend_profile(gpus, role)
+
+    while True:
+        banner("Select OS Profile")
+        print(f"  {bold('Recommended:')} {_PROFILES[rec_key]['label']}  {yellow(f'({rec_reason})')}\n")
+        print(bold("  OS Profile:") + "\n")
+
+        for key, p in _PROFILES.items():
+            marker = green(" *") if key == rec_key else "  "
+            exts = f"  +{', '.join(p['extensions'])}" if p["extensions"] else ""
+            print(f"  {marker}{bold(key)})  {p['label']:<40}  {yellow(exts) if exts else ''}")
+            print(f"       {p['description']}")
+        print()
+        print(f"  {yellow('*')} = recommended based on detected hardware")
+        print()
+        try:
+            choice = input(f"  Choice [1-{len(_PROFILES)}, default {rec_key}]: ").strip() or rec_key
+        except EOFError:
+            choice = rec_key
+
+        if choice not in _PROFILES:
+            warn(f"Invalid choice '{choice}'")
+            time.sleep(1)
+            continue
+
+        profile = _PROFILES[choice]
+        log(f"Selected profile: {profile['label']}")
+        return profile
+
+
 # ── Role selection menu ───────────────────────────────────────────────────────
 ROLES = {
     "1": ("controlplane", "ztp",     "Control Plane",            "[ZTP — network required]"),
     "2": ("worker-infra", "ztp",     "Worker — Infrastructure",  "[ZTP — network required]"),
     "3": ("worker-app",   "ztp",     "Worker — Application",     "[ZTP — network required]"),
-    "4": ("worker-app",   "offline", "Offline Install",          "[USB bundle, no network]"),
-    "5": ("",             "shell",   "Drop to shell",            ""),
+    "4": ("worker-gpu",   "ztp",     "Worker — GPU / AI",        "[ZTP — GPU workloads]"),
+    "5": ("worker-app",   "offline", "Offline Install",          "[USB bundle, no network]"),
+    "6": ("",             "shell",   "Drop to shell",            ""),
 }
 
 
 def select_role() -> tuple[str, str]:
+    # Detect GPUs and compute recommendation before showing menu
+    gpus = detect_gpus()
+    rec_key, rec_reason = recommend_role(gpus)
+
     while True:
         banner("Select node role")
+
+        # GPU summary
+        if gpus:
+            gpu_line = ", ".join(g["name"] for g in gpus[:3])
+            print(f"  {cyan('GPU detected:')} {gpu_line}")
+        else:
+            print(f"  {yellow('No discrete GPU detected')}")
+        print(f"  {bold('Recommended:')} {ROLES[rec_key][2]}  {yellow(f'({rec_reason})')}\n")
+
         print(bold("  Node role:") + "\n")
         for key, (_, _, label, note) in ROLES.items():
-            print(f"   {bold(key)})  {label:<32}  {yellow(note) if note else ''}")
+            marker = green(" *") if key == rec_key else "  "
+            print(f"  {marker}{bold(key)})  {label:<32}  {yellow(note) if note else ''}")
+        print()
+        print(f"  {yellow('*')} = recommended based on detected hardware")
         print()
         try:
-            choice = input("  Choice [1-5, default 3, auto in 60s]: ").strip() or "3"
+            choice = input(f"  Choice [1-{len(ROLES)}, default {rec_key}, auto in 60s]: ").strip() or rec_key
         except EOFError:
-            choice = "3"
+            choice = rec_key
 
         if choice not in ROLES:
             warn(f"Invalid choice '{choice}'")
@@ -310,16 +482,24 @@ def select_role() -> tuple[str, str]:
 
 
 # ── Confirmation screen ───────────────────────────────────────────────────────
-def confirm(role: str, mode: str, target: str, hw: dict[str, str]):
+def confirm(role: str, mode: str, target: str, hw: dict[str, str],
+            gpus: list[dict] | None = None,
+            profile: dict | None = None):
     banner("Provisioning Summary")
     size = disk_size(target) if Path(target).is_block_device() else "?"
+    gpu_str = ", ".join(g["name"] for g in gpus) if gpus else "none"
+    profile_label = profile["label"] if profile else "itl-standard"
+    profile_exts  = ", ".join(profile["extensions"]) if profile and profile["extensions"] else "none"
     rows = [
         ("Role",        role),
         ("Mode",        mode),
+        ("Profile",     profile_label[:38]),
+        ("Extensions",  profile_exts[:38]),
         ("Target disk", f"{target}  ({size})"),
         ("Product",     hw["product"][:38]),
         ("UUID",        hw["uuid"][:38]),
         ("MAC",         hw["mac"]),
+        ("GPU",         gpu_str[:38]),
         ("Reg URL",     REG_URL[:38]),
     ]
     width = 52
@@ -423,7 +603,9 @@ def download_file(url: str, dest: Path):
 
 
 # ── Registration Service ──────────────────────────────────────────────────────
-def ztp_register(hw: dict, ek_fp: str, ek_cert_pem: str, role: str) -> dict:
+def ztp_register(hw: dict, ek_fp: str, ek_cert_pem: str, role: str,
+                  gpus: list[dict] | None = None,
+                  profile: dict | None = None) -> dict:
     healthz = f"{REG_URL}/healthz"
     log(f"Checking Registration Service: {healthz}")
     try:
@@ -431,9 +613,10 @@ def ztp_register(hw: dict, ek_fp: str, ek_cert_pem: str, role: str) -> dict:
     except SystemExit:
         die(f"Cannot reach {healthz}\n  Check network or choose Offline Install.")
 
-    log(f"Registering machine (role: {role}) ...")
-    # Determine EK source: cert if we have a full cert PEM, pub if we have a raw pubkey,
-    # none if no TPM available at all.
+    profile_meta = profile or {"id": "itl-standard", "label": "ITL Hardened Standard",
+                                "installer": "ghcr.io/itlusions/itl-talos-hardened-os-installer:latest",
+                                "extensions": [], "description": ""}
+    log(f"Registering machine (role: {role}, profile: {profile_meta['id']}) ...")
     ek_source = "cert" if ek_cert_pem else "none"
     payload = {
         "ek_fingerprint": ek_fp,
@@ -444,6 +627,9 @@ def ztp_register(hw: dict, ek_fp: str, ek_cert_pem: str, role: str) -> dict:
         "hw_serial":      hw["serial"],
         "hw_product":     hw["product"],
         "desired_role":   role,
+        "hw_gpus":        gpus or [],
+        "hw_profile":     profile_meta["id"],
+        "profile_meta":   profile_meta,
     }
     response = http_post_json(f"{REG_URL}/api/v1/register", payload)
     log(f"Assigned role : {response.get('role', '?')}")
@@ -562,6 +748,11 @@ def main():
 
     setup_network()
 
+    # GPU / hardware capability detection (used for role recommendation)
+    gpus = detect_gpus()
+    if gpus:
+        log(f"Detected GPU(s): {', '.join(g['name'] for g in gpus)}")
+
     # Role selection
     if ROLE:
         banner(f"Role: {ROLE}  |  Mode: {MODE or 'ztp'}")
@@ -574,31 +765,37 @@ def main():
     # Hardware
     hw = hw_identity()
 
+    # Profile selection
+    profile = select_profile(gpus, ROLE)
+
     # Target disk
     target = detect_disk()
     if not target:
         die("No target disk found. Set kernel arg: itl.target_disk=/dev/sdX")
 
     # Confirm
-    confirm(ROLE, MODE, target, hw)
+    confirm(ROLE, MODE, target, hw, gpus=gpus, profile=profile)
 
     # Install runtime deps
     install_packages("curl", "jq", "openssl", "tpm2-tools")
 
     # Get ISO
+    machine_id = ""
+    config_url  = ""
     if MODE == "offline":
         iso_path = find_offline_iso()
     else:
         # ZTP
         ek_fp, ek_cert_pem = read_tpm_ek()
-        response = ztp_register(hw, ek_fp, ek_cert_pem, ROLE)
-        iso_url = response.get("iso_url")
+        response = ztp_register(hw, ek_fp, ek_cert_pem, ROLE, gpus=gpus, profile=profile)
+        machine_id = response.get("machine_id", "")
+        config_url  = response.get("config_url", "")
+        iso_url     = response.get("iso_url")
         if not iso_url:
             die(f"Registration response missing iso_url.\nFull response: {response}")
         iso_path = STATE / "talos.iso"
         download_file(iso_url, iso_path)
         # Patch talos.config= into the ISO so Talos auto-fetches its MachineConfig
-        config_url = response.get("config_url", "")
         if config_url:
             inject_talos_config_url(iso_path, config_url)
         else:
@@ -607,19 +804,30 @@ def main():
     # Write
     write_iso(iso_path, target)
 
-    # Done
-    print()
+    # ── Step 5: Done ────────────────────────────────────────────────────────
+    banner("Provisioning Complete")
     print(green("  ╔══════════════════════════════════════════════════════╗"))
-    print(green("  ║          Provisioning complete!                      ║"))
+    print(green("  ║              Node provisioned successfully!          ║"))
     print(green("  ╚══════════════════════════════════════════════════════╝"))
     print()
-    print("  Remove the USB drive.")
-    print(f"  The node will reboot into Talos and fetch config from:")
-    print(f"    {bold(REG_URL)}")
+    if machine_id:
+        print(f"  {bold('Machine ID:')}   {machine_id}")
+    if config_url:
+        print(f"  {bold('Config URL:')}   {config_url}")
     print()
-    for i in range(10, 0, -1):
-        print(f"\r  Rebooting in {i}s... (Ctrl-C to cancel)  ", end="", flush=True)
-        time.sleep(1)
+    print("  Remove the USB drive before the node reboots.")
+    print(f"  Talos will start and fetch its MachineConfig automatically.")
+    print()
+    try:
+        for i in range(10, 0, -1):
+            print(f"\r  Rebooting in {i}s... (press Enter to reboot now)  ", end="", flush=True)
+            # Non-blocking check: use select so Enter skips countdown
+            import select as _sel
+            if _sel.select([sys.stdin], [], [], 1)[0]:
+                sys.stdin.readline()
+                break
+    except Exception:
+        time.sleep(10)
     print()
     run(["reboot"])
 

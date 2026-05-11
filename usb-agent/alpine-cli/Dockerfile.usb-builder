@@ -1,0 +1,108 @@
+# Dockerfile.usb-builder  (alpine-cli)
+#
+# Builds a bootable Alpine Linux live USB ISO.
+# Boot: GRUB -> Alpine live -> wizard.py (terminal TUI) on tty1
+# No X11, no Chromium, no framebuffer driver required.
+#
+# Build args:
+#   ALPINE_RELEASE   Alpine version tag  (default: 3.21.3)
+#   ITL_REG_URL      Registration Service URL
+#   ITL_ROLE         Default node role
+#
+# Build (from usb-agent/ directory):
+#   docker build \
+#     --build-arg ITL_REG_URL=https://reg.itlusions.com \
+#     --build-arg ITL_ROLE=worker-app \
+#     --progress=plain \
+#     --output "type=local,dest=../../dist" \
+#     --target export \
+#     -f alpine-cli/Dockerfile.usb-builder .
+# ─────────────────────────────────────────────────────────────────────────────
+
+FROM alpine:3.21 AS builder
+
+ARG ALPINE_RELEASE=3.21.3
+ARG ITL_REG_URL=https://reg.itlusions.com
+ARG ITL_ROLE=worker-app
+
+ENV ITL_REG_URL=${ITL_REG_URL} \
+    ITL_ROLE=${ITL_ROLE}
+
+# ── 1. Build tools ────────────────────────────────────────────────────────────
+RUN apk add --no-cache \
+    alpine-sdk \
+    abuild \
+    alpine-conf \
+    syslinux \
+    xorriso \
+    squashfs-tools \
+    grub \
+    grub-bios \
+    grub-efi \
+    mtools \
+    git \
+    fakeroot
+
+# ── 2. Build user ─────────────────────────────────────────────────────────────
+RUN adduser -D -G abuild mkbuilder \
+ && echo "mkbuilder ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
+
+USER mkbuilder
+RUN abuild-keygen -a -n
+USER root
+RUN cp /home/mkbuilder/.abuild/*.pub /etc/apk/keys/
+
+# ── 3. aports mkimage toolchain ──────────────────────────────────────────────
+RUN git clone --depth=1 \
+    --branch "v${ALPINE_RELEASE}" \
+    https://gitlab.alpinelinux.org/alpine/aports.git /aports \
+ || git clone --depth=1 \
+    https://gitlab.alpinelinux.org/alpine/aports.git /aports
+
+# ── 4. ITL CLI profile + overlay scripts ─────────────────────────────────────
+# Build context must be the repo root (D:\repos\ITL.Talos.Provisioner)
+# so that src/installer-cli/ is reachable.
+COPY usb-agent/alpine-cli/mkimg.itl.sh         /aports/scripts/mkimg.itl.sh
+COPY usb-agent/alpine-cli/genapkovl-itl.sh     /aports/scripts/genapkovl-itl.sh
+RUN chmod +x \
+    /aports/scripts/mkimg.itl.sh \
+    /aports/scripts/genapkovl-itl.sh
+
+# ── 5. Stage wizard.py + itl_provisioner package ─────────────────────────────
+RUN mkdir -p /tmp/itl-src/itl_provisioner
+COPY usb-agent/alpine-cli/wizard.py /tmp/wizard.py
+# Pure-Python package — no native extensions, safe to copy cross-distro
+COPY src/installer-cli/src/itl_provisioner/ /tmp/itl-src/itl_provisioner/
+RUN chmod -R a+rX /tmp/wizard.py /tmp/itl-src
+
+# ── 6. Baked config ───────────────────────────────────────────────────────────
+RUN printf 'ITL_REG_URL="%s"\nITL_ROLE="%s"\n' \
+    "${ITL_REG_URL}" "${ITL_ROLE}" \
+    > /tmp/itl-src/reg.conf
+
+# ── 7. Output directory ───────────────────────────────────────────────────────
+RUN mkdir -p /output \
+ && chown -R mkbuilder:abuild /aports /output
+
+# ── 8. Run mkimage as mkbuilder ───────────────────────────────────────────────
+USER mkbuilder
+WORKDIR /aports/scripts
+
+RUN sh mkimage.sh \
+    --tag "${ALPINE_RELEASE}" \
+    --outdir /output \
+    --arch x86_64 \
+    --repository "https://dl-cdn.alpinelinux.org/alpine/v3.21/main" \
+    --repository "https://dl-cdn.alpinelinux.org/alpine/v3.21/community" \
+    --profile itl
+
+# ── 9. Rename + report ────────────────────────────────────────────────────────
+USER root
+RUN ISO=$(ls /output/alpine-itl-*.iso 2>/dev/null | head -1) \
+ && [ -n "$ISO" ] || { echo "ERROR: mkimage produced no ISO"; exit 1; } \
+ && cp "$ISO" /output/usb-agent-cli.iso \
+ && echo "ISO: $(du -sh /output/usb-agent-cli.iso)"
+
+# ── Export stage ──────────────────────────────────────────────────────────────
+FROM scratch AS export
+COPY --from=builder /output/usb-agent-cli.iso /

@@ -95,6 +95,49 @@ select_role() {
     done
 }
 
+# ── Interactive extension selection menu ──────────────────────────────────────
+# Presents a toggle menu; operator picks which extra extensions to bake in.
+# EXTENSIONS is a space-separated list sent to the Registration Service as
+# the "extensions" array in POST /api/v1/register.
+# Default: itl-tpm-register always included; itl-security and itl-branding
+# are optional toggles.
+EXTENSIONS=""
+select_extensions() {
+    # Defaults: tpm-register always on; others start off
+    _ext_tpm=1
+    _ext_sec=0
+    _ext_brand=0
+
+    while true; do
+        banner
+        printf '\033[1m  Select extensions to bake into the ISO:\033[0m\n\n'
+        printf "   1)  [%s] itl-tpm-register  (TPM attestation — always recommended)\n" \
+            "$([ "$_ext_tpm"   = 1 ] && echo "X" || echo " ")"
+        printf "   2)  [%s] itl-security      (kernel hardening, seccomp, audit rules)\n" \
+            "$([ "$_ext_sec"   = 1 ] && echo "X" || echo " ")"
+        printf "   3)  [%s] itl-branding      (ITL login banner, MOTD)\n" \
+            "$([ "$_ext_brand" = 1 ] && echo "X" || echo " ")"
+        echo ""
+        echo "   c)  Continue with selection"
+        echo ""
+        printf "  Toggle [1-3] or 'c' to continue: "
+        read -r EXT_CHOICE
+        case "${EXT_CHOICE}" in
+            1) [ "$_ext_tpm"   = 1 ] && _ext_tpm=0   || _ext_tpm=1 ;;
+            2) [ "$_ext_sec"   = 1 ] && _ext_sec=0   || _ext_sec=1 ;;
+            3) [ "$_ext_brand" = 1 ] && _ext_brand=0 || _ext_brand=1 ;;
+            c|C|"") break ;;
+            *) warn "Invalid choice — press 1, 2, 3 or c"; sleep 1 ;;
+        esac
+    done
+
+    EXTENSIONS=""
+    [ "$_ext_tpm"   = 1 ] && EXTENSIONS="$EXTENSIONS itl-tpm-register"
+    [ "$_ext_sec"   = 1 ] && EXTENSIONS="$EXTENSIONS itl-security"
+    [ "$_ext_brand" = 1 ] && EXTENSIONS="$EXTENSIONS itl-branding"
+    EXTENSIONS="${EXTENSIONS# }"   # trim leading space
+}
+
 # ── Disk detection ────────────────────────────────────────────────────────────
 detect_disk() {
     [ -n "$TARGET" ] && return 0
@@ -115,6 +158,13 @@ else
 fi
 
 MODE="${MODE:-ztp}"
+
+# Extension selection — only for ZTP (offline installs take whatever is baked in)
+EXTENSIONS="${ITL_EXTENSIONS:-}"
+if [ "$MODE" = "ztp" ] && [ -z "$EXTENSIONS" ]; then
+    select_extensions
+fi
+
 detect_disk
 
 # ── Gather hardware identity ──────────────────────────────────────────────────
@@ -132,6 +182,7 @@ echo "  ├───────────────────────
 printf "  │  Role        : %-36s│\n" "$ROLE"
 printf "  │  Mode        : %-36s│\n" "$MODE"
 printf "  │  Target disk : %-36s│\n" "${TARGET:-NOT DETECTED}${DISK_SIZE:+ ($DISK_SIZE)}"
+printf "  │  Extensions  : %-36s│\n" "${EXTENSIONS:-none}"
 printf "  │  Product     : %-36s│\n" "${HW_PROD:0:36}"
 printf "  │  UUID        : %-36s│\n" "${HW_UUID:0:36}"
 printf "  │  MAC         : %-36s│\n" "$HW_MAC"
@@ -194,8 +245,19 @@ else
     log "EK fingerprint: $EK_FP"
 
     log "Registering with $REG_URL ..."
-    PAYLOAD=$(printf '{"ek_fingerprint":"%s","hw_uuid":"%s","hw_mac":"%s","hw_product":"%s","desired_role":"%s"}' \
-        "$EK_FP" "$HW_UUID" "$HW_MAC" "$HW_PROD" "$ROLE")
+    # Build extensions JSON array from space-separated EXTENSIONS variable
+    EXT_JSON="[]"
+    if [ -n "$EXTENSIONS" ]; then
+        EXT_JSON="["
+        _first=1
+        for _e in $EXTENSIONS; do
+            [ "$_first" = "1" ] && EXT_JSON="${EXT_JSON}\"${_e}\"" || EXT_JSON="${EXT_JSON},\"${_e}\""
+            _first=0
+        done
+        EXT_JSON="${EXT_JSON}]"
+    fi
+    PAYLOAD=$(printf '{"ek_fingerprint":"%s","hw_uuid":"%s","hw_mac":"%s","hw_product":"%s","desired_role":"%s","extensions":%s}' \
+        "$EK_FP" "$HW_UUID" "$HW_MAC" "$HW_PROD" "$ROLE" "$EXT_JSON")
     RESPONSE=$(curl --silent --fail --max-time 30 --retry 3 --retry-delay 5 \
         -X POST -H "Content-Type: application/json" -d "$PAYLOAD" \
         "$REG_URL/api/v1/register") \

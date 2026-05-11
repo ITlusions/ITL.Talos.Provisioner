@@ -1,0 +1,96 @@
+name: itl-provisioner CLI tests
+
+on:
+  push:
+    paths:
+      - "src/installer-cli/**"
+      - "usb-agent/alpine-cli/**"
+  pull_request:
+    paths:
+      - "src/installer-cli/**"
+      - "usb-agent/alpine-cli/**"
+
+jobs:
+  test:
+    name: pytest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13"]
+
+    defaults:
+      run:
+        working-directory: src/installer-cli
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install package + dev deps
+        run: pip install -e ".[dev]"
+
+      - name: Run tests with coverage
+        run: |
+          python -m pytest \
+            --cov=itl_provisioner \
+            --cov-report=term-missing \
+            --cov-report=xml:coverage.xml \
+            -v
+
+      - name: Upload coverage report
+        if: matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: src/installer-cli/coverage.xml
+
+  boot-test:
+    name: QEMU boot test
+    runs-on: ubuntu-latest
+    needs: test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Alpine CLI ISO
+        run: |
+          docker build \
+            --build-arg ALPINE_RELEASE=3.21.3 \
+            --build-arg ITL_REG_URL=https://reg.itlusions.com \
+            --build-arg ITL_ROLE=worker-app \
+            --output "type=local,dest=$GITHUB_WORKSPACE/dist" \
+            --target export \
+            -f usb-agent/alpine-cli/Dockerfile.usb-builder \
+            .
+
+      - name: Install QEMU
+        run: sudo apt-get install -y --no-install-recommends qemu-system-x86
+
+      - name: Boot ISO in QEMU (90s timeout, serial only)
+        timeout-minutes: 3
+        run: |
+          # Boot headless — serial to file, kill after 90s
+          timeout 90 qemu-system-x86_64 \
+            -m 512 -smp 1 -no-reboot \
+            -display none -serial stdio \
+            -cdrom dist/usb-agent-cli.iso \
+            -boot d || true
+
+          echo "--- Serial output ---"
+          cat /tmp/qemu-serial.log | tail -60
+
+          # Must see kernel + login or CLI start
+          grep -qE "Welcome to Alpine|ITlusions|itl-provision|login:" /tmp/qemu-serial.log && \
+            echo "BOOT OK" || \
+            { echo "BOOT FAILED — no expected strings in serial log"; exit 1; }
+
+      - name: Upload serial log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-serial-log
+          path: /tmp/qemu-serial.log
