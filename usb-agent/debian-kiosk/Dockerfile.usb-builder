@@ -1,0 +1,194 @@
+﻿# Dockerfile.usb-builder
+#
+# Builds a bootable Debian 12 (Bookworm) live USB ISO.
+# Boot: GRUB → Debian live → X11 → Chromium kiosk → http://localhost:8080
+# Backend: FastAPI (uvicorn) serving wizard.html + /api/* endpoints
+#
+# Stack baked into the squashfs:
+#   - python3, uvicorn, fastapi, httpx, pydantic (PyPI, no runtime pip)
+#   - chromium, Xorg, xset, unclutter
+#   - tpm2-tools, curl, jq
+#
+# Build args:
+#   ITL_REG_URL      Registration Service URL  (default: https://reg.itlusions.com)
+#   ITL_ROLE         Default node role          (default: worker-app)
+#   DEBIAN_RELEASE   Debian codename            (default: bookworm)
+#
+# Output: /output/usb-agent.iso
+# Write:  dd if=usb-agent.iso of=/dev/sdX bs=4M status=progress
+# ─────────────────────────────────────────────────────────────────────────────
+FROM debian:bookworm AS builder
+
+ARG ITL_REG_URL=https://reg.itlusions.com
+ARG ITL_ROLE=worker-app
+ARG DEBIAN_RELEASE=bookworm
+
+ENV ITL_REG_URL=${ITL_REG_URL} \
+    ITL_ROLE=${ITL_ROLE} \
+    DEBIAN_FRONTEND=noninteractive
+
+# ── 1. Install live-build + helpers ─────────────────────────────────────────
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    live-build \
+    xorriso \
+    isolinux \
+    syslinux-common \
+    grub-pc-bin \
+    grub-efi-amd64-bin \
+    mtools \
+    dosfstools \
+    squashfs-tools \
+    ca-certificates \
+    curl \
+    git \
+ && rm -rf /var/lib/apt/lists/*
+
+# ── 2. Prepare live-build config tree ────────────────────────────────────────
+WORKDIR /lb
+
+RUN lb config \
+    --distribution    "${DEBIAN_RELEASE}" \
+    --architectures   amd64 \
+    --binary-images   iso-hybrid \
+    --bootloader      grub-efi \
+    --debian-installer false \
+    --memtest          none \
+    --iso-application  "ITL Talos HardenedOS Onboarder" \
+    --iso-publisher    "ITLusions" \
+    --iso-volume       "ITL-ONBOARDER" \
+    --apt-recommends   false \
+    --security         true
+
+# ── 3. Package lists ─────────────────────────────────────────────────────────
+RUN mkdir -p config/package-lists
+
+RUN printf '%s\n' \
+    '# System' \
+    'linux-image-amd64' \
+    'live-boot' \
+    'live-boot-initramfs-tools' \
+    'systemd-sysv' \
+    'udev' \
+    'dbus' \
+    'ca-certificates' \
+    'curl' \
+    'wget' \
+    'jq' \
+    'iproute2' \
+    'iputils-ping' \
+    'openssh-client' \
+    'procps' \
+    'util-linux' \
+    'parted' \
+    'hdparm' \
+    '# Python + FastAPI backend' \
+    'python3' \
+    'python3-pip' \
+    'python3-venv' \
+    '# TPM' \
+    'tpm2-tools' \
+    'tpm2-abrmd' \
+    '# X11 kiosk stack' \
+    'xorg' \
+    'xserver-xorg-video-vesa' \
+    'xserver-xorg-video-fbdev' \
+    'xinit' \
+    'x11-xserver-utils' \
+    '# Chromium' \
+    'chromium' \
+    '# Input + UX' \
+    'unclutter' \
+    'xdotool' \
+    '# Fonts' \
+    'fonts-noto' \
+    > config/package-lists/itl.list.chroot
+
+# ── 4. Install Python packages into chroot via pip hook ───────────────────────
+RUN mkdir -p config/hooks/live
+
+RUN printf '#!/bin/sh\nset -e\npip3 install --no-cache-dir --break-system-packages fastapi==0.115.12 "uvicorn[standard]==0.34.2" httpx==0.28.1 pydantic==2.11.4\n' \
+    > config/hooks/live/0100-pip-install.hook.chroot \
+ && chmod +x config/hooks/live/0100-pip-install.hook.chroot
+
+# ── 5. Stage ITL application files ───────────────────────────────────────────
+RUN mkdir -p config/includes.chroot/etc/itl
+
+COPY app.py          config/includes.chroot/etc/itl/app.py
+COPY wizard.html     config/includes.chroot/etc/itl/wizard.html
+COPY start-wizard.sh config/includes.chroot/etc/itl/start-wizard.sh
+RUN chmod +x config/includes.chroot/etc/itl/start-wizard.sh
+
+# ── 6. Write baked config ─────────────────────────────────────────────────────
+RUN printf 'ITL_REG_URL="%s"\nITL_ROLE="%s"\n' \
+    "${ITL_REG_URL}" "${ITL_ROLE}" \
+    > config/includes.chroot/etc/itl/reg.conf
+
+# ── 7. rc.local — start wizard on boot ───────────────────────────────────────
+RUN printf '#!/bin/sh -e\n. /etc/itl/reg.conf\nexport ITL_REG_URL\nexec /etc/itl/start-wizard.sh &\nexit 0\n' \
+    > config/includes.chroot/etc/rc.local \
+ && chmod +x config/includes.chroot/etc/rc.local
+
+# ── 8. systemd units ──────────────────────────────────────────────────────────
+RUN mkdir -p \
+    config/includes.chroot/etc/systemd/system/getty@tty1.service.d \
+    config/includes.chroot/etc/systemd/system/multi-user.target.wants \
+    config/includes.chroot/lib/systemd/system
+
+# Mask getty on tty1 so our Xorg gets VT1
+RUN printf '[Service]\nExecStart=\n' \
+    > config/includes.chroot/etc/systemd/system/getty@tty1.service.d/override.conf
+
+# rc-local service
+RUN printf '[Unit]\nDescription=ITL Wizard (rc.local)\nConditionFileIsExecutable=/etc/rc.local\nAfter=network.target\n\n[Service]\nType=forking\nExecStart=/etc/rc.local start\nTimeoutSec=0\nRemainAfterExit=yes\n\n[Install]\nWantedBy=multi-user.target\n' \
+    > config/includes.chroot/lib/systemd/system/rc-local.service \
+ && ln -sf /lib/systemd/system/rc-local.service \
+    config/includes.chroot/etc/systemd/system/multi-user.target.wants/rc-local.service
+
+# ── 9. GRUB config ────────────────────────────────────────────────────────────
+RUN mkdir -p config/bootloaders/grub-pc
+
+RUN cat > config/bootloaders/grub-pc/grub.cfg <<'GRUB'
+set timeout=60
+set default=0
+
+menuentry "ITL -- Worker Application  [ZTP]" {
+  search --set=root --label ITL-ONBOARDER
+  linux  /live/vmlinuz boot=live toram quiet splash itl.role=worker-app itl.mode=ztp console=tty1
+  initrd /live/initrd.img
+}
+menuentry "ITL -- Worker Infrastructure  [ZTP]" {
+  search --set=root --label ITL-ONBOARDER
+  linux  /live/vmlinuz boot=live toram quiet splash itl.role=worker-infra itl.mode=ztp console=tty1
+  initrd /live/initrd.img
+}
+menuentry "ITL -- Control Plane  [ZTP]" {
+  search --set=root --label ITL-ONBOARDER
+  linux  /live/vmlinuz boot=live toram quiet splash itl.role=controlplane itl.mode=ztp console=tty1
+  initrd /live/initrd.img
+}
+menuentry "ITL -- Offline Install  [no network]" {
+  search --set=root --label ITL-ONBOARDER
+  linux  /live/vmlinuz boot=live toram quiet splash itl.mode=offline console=tty1
+  initrd /live/initrd.img
+}
+menuentry "Shell only  (no auto-provision)" {
+  search --set=root --label ITL-ONBOARDER
+  linux  /live/vmlinuz boot=live quiet splash itl.mode=shell console=tty1
+  initrd /live/initrd.img
+}
+GRUB
+
+# ── 10. Entrypoint — lb build runs at docker run time (needs --privileged) ────
+# docker build sets up the full lb config tree; docker run --privileged executes
+# lb build (debootstrap needs mknod) and copies the ISO to /output/.
+RUN mkdir -p /output
+
+ENTRYPOINT ["sh", "-c", \
+    "set -e; \
+     echo '=== ITL live-build starting ==='; \
+     lb build 2>&1 | tee /lb-build.log; \
+     ISO=$(ls /lb/*.iso 2>/dev/null | head -1); \
+     [ -n \"$ISO\" ] || { echo 'ERROR: lb build produced no ISO'; tail -80 /lb-build.log; exit 1; }; \
+     BASENAME=$(basename \"$ISO\"); \
+     cp \"$ISO\" \"/output/usb-agent.iso\"; \
+     echo \"=== ISO ready: /output/usb-agent.iso ($(stat -c %s /output/usb-agent.iso) bytes) ===\""]
